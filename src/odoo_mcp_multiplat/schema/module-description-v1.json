@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vicbas.com/schemas/mcp-module-description-v1.json",
+  "title": "MCP module description",
+  "description": "Self-description of an Odoo module for MCP Server Multiplataform. Lives at static/description/mcp.json inside the module directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "module", "summary"],
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "description": "Major version of this schema the file follows."
+    },
+    "module": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 63,
+      "description": "Technical module name (the directory name)."
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300,
+      "description": "One sentence: what the module does."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 5000,
+      "description": "Longer explanation for the AI: concepts, constraints, caveats."
+    },
+    "min_odoo_version": {
+      "type": "string",
+      "enum": ["18.0", "19.0", "20.0"],
+      "default": "18.0",
+      "description": "Minimum Odoo series this description is valid for."
+    },
+    "depends": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/pythonIdentifier" },
+      "description": "Modules whose objects and actions this description relies on."
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 40 },
+      "description": "Search keywords."
+    },
+    "business_objects": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/businessObject" }
+    },
+    "workflows": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/workflow" }
+    },
+    "actions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/action" }
+    },
+    "reports": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/report" }
+    },
+    "integrations": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/integration" }
+    },
+    "permissions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/permission" }
+    },
+    "examples": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/example" }
+    }
+  },
+  "$defs": {
+    "pythonIdentifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "maxLength": 80
+    },
+    "odooModel": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$",
+      "maxLength": 80
+    },
+    "xmlId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "maxLength": 120
+    },
+    "businessObject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "purpose"],
+      "properties": {
+        "model": { "$ref": "#/$defs/odooModel" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "identifiers": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/pythonIdentifier" },
+          "description": "Fields that identify a record for humans (name, ref, code...)."
+        },
+        "key_fields": { "type": "array", "items": { "$ref": "#/$defs/field" } },
+        "states": { "type": "array", "items": { "$ref": "#/$defs/state" } }
+      }
+    },
+    "field": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "purpose"],
+      "properties": {
+        "name": { "$ref": "#/$defs/pythonIdentifier" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "type": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Odoo field type: char, text, integer, monetary, many2one, one2many, selection, date, datetime, boolean..."
+        },
+        "required": { "type": "boolean", "default": false }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "label"],
+      "properties": {
+        "name": { "$ref": "#/$defs/pythonIdentifier" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 }
+      }
+    },
+    "workflow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "model", "transitions"],
+      "properties": {
+        "name": { "$ref": "#/$defs/pythonIdentifier" },
+        "model": { "$ref": "#/$defs/odooModel" },
+        "state_field": {
+          "$ref": "#/$defs/pythonIdentifier",
+          "default": "state",
+          "description": "Selection field that holds the state."
+        },
+        "transitions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/transition" } }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action", "to"],
+      "properties": {
+        "from": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/pythonIdentifier" },
+          "description": "States the record must be in. Omitted means any state."
+        },
+        "action": {
+          "$ref": "#/$defs/pythonIdentifier",
+          "description": "Name of an action declared in this file that performs the transition."
+        },
+        "to": { "$ref": "#/$defs/pythonIdentifier" },
+        "description": { "type": "string", "maxLength": 300 }
+      }
+    },
+    "action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "method"],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/pythonIdentifier",
+          "description": "Stable name the AI uses to call this action."
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "model": {
+          "$ref": "#/$defs/odooModel",
+          "description": "Model holding the method. Defaults to the model of the workflow that uses the action; required when no workflow uses it."
+        },
+        "method": {
+          "$ref": "#/$defs/pythonIdentifier",
+          "description": "Public method called on the recordset."
+        },
+        "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
+        "preconditions": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+        "effects": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 300 } },
+        "idempotent": { "type": "boolean", "default": false },
+        "destructive": { "type": "boolean", "default": false },
+        "confirmation_required": {
+          "type": "boolean",
+          "default": false,
+          "description": "The server must obtain the user's confirmation before running it."
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "$ref": "#/$defs/pythonIdentifier" },
+        "type": {
+          "type": "string",
+          "enum": [
+            "integer", "number", "string", "boolean", "object", "array",
+            "record_id", "record_ids", "date", "datetime"
+          ],
+          "description": "JSON type, or record_id / record_ids for Odoo record references."
+        },
+        "model": {
+          "$ref": "#/$defs/odooModel",
+          "description": "Required for record_id and record_ids: the referenced model."
+        },
+        "required": { "type": "boolean", "default": false },
+        "default": { "description": "Value used when the parameter is omitted." },
+        "enum": { "type": "array", "minItems": 1, "items": {}, "description": "Allowed values." },
+        "description": { "type": "string", "maxLength": 300 }
+      }
+    },
+    "report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "report_ref", "report_type"],
+      "properties": {
+        "name": { "$ref": "#/$defs/pythonIdentifier" },
+        "report_ref": {
+          "$ref": "#/$defs/xmlId",
+          "description": "External ID of the ir.actions.report record."
+        },
+        "report_type": { "type": "string", "enum": ["qweb-pdf", "qweb-html", "qweb-text"] },
+        "model": { "$ref": "#/$defs/odooModel" },
+        "description": { "type": "string", "maxLength": 300 }
+      }
+    },
+    "integration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "module", "description"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["edi", "payment", "shipping", "connector", "other"] },
+        "module": { "$ref": "#/$defs/pythonIdentifier" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    },
+    "permission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "purpose"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Group name or XML id." },
+        "xml_id": { "$ref": "#/$defs/xmlId" },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "example": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ask", "then"],
+      "properties": {
+        "ask": { "type": "string", "minLength": 1, "maxLength": 300, "description": "What a user would say." },
+        "then": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "description": "Ordered steps the AI follows, naming the actions to use."
+        }
+      }
+    }
+  }
+}

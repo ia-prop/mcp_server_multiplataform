@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "module": "account",
+  "summary": "Invoicing and accounting: customer invoices, credit notes, vendor bills and payments.",
+  "description": "account.move is the single model for invoices, credit notes, vendor bills and journal entries (move_type: out_invoice, out_refund, in_invoice, in_refund, entry). A draft document becomes posted with action_post; a posted document is immutable except through reversal (action_reverse creates a credit note or a reversal entry). button_draft resets a posted document to draft when the journal allows it; button_cancel cancels a draft document. action_register_payment opens the payment registration wizard on the selected documents.",
+  "min_odoo_version": "18.0",
+  "tags": ["invoicing", "accounting", "payments", "credit-notes"],
+  "business_objects": [
+    {
+      "model": "account.move",
+      "purpose": "Customer invoice, credit note, vendor bill or journal entry.",
+      "identifiers": ["name", "ref"],
+      "key_fields": [
+        {"name": "move_type", "type": "selection", "purpose": "Kind of document: out_invoice, out_refund, in_invoice, in_refund or entry.", "required": true},
+        {"name": "partner_id", "type": "many2one", "purpose": "Customer or vendor."},
+        {"name": "invoice_date_due", "type": "date", "purpose": "Due date."},
+        {"name": "invoice_line_ids", "type": "one2many", "purpose": "Invoice lines: product, quantity, unit price, taxes."},
+        {"name": "amount_total", "type": "monetary", "purpose": "Total including taxes."},
+        {"name": "amount_residual", "type": "monetary", "purpose": "Amount still unpaid."}
+      ],
+      "states": [
+        {"name": "draft", "label": "Draft", "description": "Editable, not yet numbered."},
+        {"name": "posted", "label": "Posted", "description": "Validated, numbered, journal items created."},
+        {"name": "cancel", "label": "Cancelled"}
+      ]
+    },
+    {
+      "model": "account.payment",
+      "purpose": "Payment registered in a bank or cash journal, reconciled with invoices when possible.",
+      "identifiers": ["name"]
+    }
+  ],
+  "workflows": [
+    {
+      "name": "invoice_lifecycle",
+      "model": "account.move",
+      "transitions": [
+        {"from": ["draft"], "action": "post", "to": "posted", "description": "Validates the document: taxes are computed, journal items are created, the invoice number is assigned."},
+        {"from": ["posted"], "action": "reset_to_draft", "to": "draft", "description": "Only when the journal and the fiscal settings allow it."},
+        {"from": ["draft"], "action": "cancel", "to": "cancel"},
+        {"from": ["posted"], "action": "reverse", "to": "posted", "description": "Creates a credit note or reversal that offsets the document; the original stays posted."}
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "post",
+      "title": "Post invoice",
+      "description": "Validate the invoice with action_post. Irreversible except by reversal.",
+      "method": "action_post",
+      "confirmation_required": true,
+      "idempotent": false,
+      "destructive": false,
+      "preconditions": [
+        "The record is in state draft",
+        "Partner, invoice date and at least one line are set",
+        "Every tax maps to a tax grid"
+      ],
+      "effects": ["state becomes posted", "the invoice number is assigned", "journal items are created"]
+    },
+    {
+      "name": "reset_to_draft",
+      "title": "Reset to draft",
+      "description": "button_draft: sets a posted document back to draft and removes its journal items.",
+      "method": "button_draft",
+      "confirmation_required": true,
+      "destructive": true
+    },
+    {
+      "name": "cancel",
+      "title": "Cancel draft document",
+      "description": "button_cancel: cancels a draft document.",
+      "method": "button_cancel",
+      "confirmation_required": true,
+      "destructive": true
+    },
+    {
+      "name": "reverse",
+      "title": "Create credit note or reversal",
+      "description": "action_reverse opens the reversal wizard on the selected documents.",
+      "method": "action_reverse",
+      "confirmation_required": true,
+      "parameters": [
+        {"name": "reason", "type": "string", "description": "Reason shown on the credit note."},
+        {"name": "date", "type": "date", "description": "Reversal date; defaults to today."}
+      ]
+    },
+    {
+      "name": "register_payment",
+      "title": "Register payment",
+      "description": "action_register_payment opens the payment registration wizard for the selected invoices.",
+      "method": "action_register_payment",
+      "model": "account.move",
+      "parameters": [
+        {"name": "amount", "type": "number", "description": "Amount to register; defaults to the residual."},
+        {"name": "journal_id", "type": "record_id", "model": "account.journal", "description": "Bank or cash journal."}
+      ]
+    }
+  ],
+  "reports": [
+    {
+      "name": "invoice_pdf",
+      "report_ref": "account.action_report_invoice",
+      "report_type": "qweb-pdf",
+      "model": "account.move",
+      "description": "Customer invoice or credit note PDF."
+    }
+  ],
+  "permissions": [
+    {"name": "Billing", "purpose": "Create and validate invoices."},
+    {"name": "Invoicing", "purpose": "Access invoices and payments."}
+  ],
+  "examples": [
+    {
+      "ask": "Issue Acme's pending invoice and give me the PDF",
+      "then": [
+        "Search account.move for Acme in state draft",
+        "Run action post on it, asking the user to confirm first",
+        "Render report invoice_pdf for the posted record"
+      ]
+    }
+  ]
+}

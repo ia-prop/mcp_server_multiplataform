@@ -11,8 +11,7 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 | Path | What | License |
 | --- | --- | --- |
 | `mcp_server_multiplataform/` | Odoo module: permissions, action registry, audit log, module self-description, invoice and EDI services | LGPL-3 |
-| `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting | Apache-2.0 |
-| `schema/` | JSON Schemas published by this project | Apache-2.0 |
+| `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting, module-description schema | Apache-2.0 |
 | `docs/` | Documentation | Apache-2.0 |
 | `tests/` | Python package tests | Apache-2.0 |
 | `odd/tasks/` | Development feature documents | - |
@@ -20,6 +19,18 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 ## Status
 
 Fase 0 (foundation): repository skeleton, module self-description schema, CI.
+
+## Module self-description
+
+Any module can describe itself to the AI with a
+`static/description/mcp.json` file: what it does, its objects, states, workflows,
+callable actions, reports and examples. Modules without the file remain operable
+through runtime discovery. See [docs/module-description.md](docs/module-description.md)
+and the [examples](examples/). Validate a file with:
+
+```bash
+uv run odoo-mcp-multiplat validate-description path/to/module/static/description/mcp.json
+```
 
 ## Development
 

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "module": "vet_appointment",
+  "summary": "Veterinary appointments for pets, with reminders and a daily calendar.",
+  "description": "A custom module. An appointment starts as scheduled, is confirmed by the front desk, becomes done after the consultation, and can be cancelled from scheduled or confirmed. Reminders are sent by a cron one day before the appointment.",
+  "depends": ["mail"],
+  "tags": ["veterinary", "appointment", "calendar"],
+  "business_objects": [
+    {
+      "model": "vet.appointment",
+      "purpose": "A pet's visit: pet, owner, veterinarian, date and status.",
+      "identifiers": ["name"],
+      "key_fields": [
+        {"name": "pet_id", "type": "many2one", "purpose": "The pet.", "required": true},
+        {"name": "vet_id", "type": "many2one", "purpose": "Assigned veterinarian."},
+        {"name": "date", "type": "datetime", "purpose": "Appointment start.", "required": true},
+        {"name": "state", "type": "selection", "purpose": "scheduled, confirmed, done or cancelled."}
+      ],
+      "states": [
+        {"name": "scheduled", "label": "Scheduled"},
+        {"name": "confirmed", "label": "Confirmed"},
+        {"name": "done", "label": "Done"},
+        {"name": "cancelled", "label": "Cancelled"}
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "name": "appointment_lifecycle",
+      "model": "vet.appointment",
+      "transitions": [
+        {"from": ["scheduled"], "action": "confirm", "to": "confirmed"},
+        {"from": ["confirmed"], "action": "mark_done", "to": "done"},
+        {"from": ["scheduled", "confirmed"], "action": "cancel", "to": "cancelled"}
+      ]
+    }
+  ],
+  "actions": [
+    {"name": "confirm", "description": "Confirm a scheduled appointment and notify the owner.", "method": "action_confirm", "idempotent": true, "effects": ["state becomes confirmed", "owner receives a confirmation email"]},
+    {"name": "mark_done", "description": "Close a confirmed appointment after the consultation.", "method": "action_done"},
+    {"name": "cancel", "description": "Cancel an appointment and free the slot.", "method": "action_cancel", "destructive": true, "confirmation_required": true, "parameters": [{"name": "reason", "type": "string", "description": "Cancellation reason."}]}
+  ],
+  "integrations": [
+    {"kind": "other", "module": "mail", "description": "Reminders and confirmations are sent through the mail module."}
+  ],
+  "examples": [
+    {"ask": "Cancel tomorrow's appointments for Rex", "then": ["Search vet.appointment for Rex between tomorrow 00:00 and 23:59 in state scheduled or confirmed", "Run action cancel with a reason on each result"]}
+  ]
+}
