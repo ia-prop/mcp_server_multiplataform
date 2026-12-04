@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details. -->
+<odoo noupdate="1">
+    <record id="mcp_scope_read" model="mcp.scope">
+        <field name="name">Read</field>
+        <field name="code">read</field>
+        <field name="description">Search, read and count records.</field>
+        <field name="sequence">10</field>
+    </record>
+    <record id="mcp_scope_write" model="mcp.scope">
+        <field name="name">Write</field>
+        <field name="code">write</field>
+        <field name="description">Create, update and delete records, call model actions.</field>
+        <field name="sequence">20</field>
+    </record>
+    <record id="mcp_scope_billing" model="mcp.scope">
+        <field name="name">Billing</field>
+        <field name="code">billing</field>
+        <field name="description">Review, issue, send and pay invoices.</field>
+        <field name="sequence">30</field>
+    </record>
+    <record id="mcp_scope_admin" model="mcp.scope">
+        <field name="name">Administration</field>
+        <field name="code">admin</field>
+        <field name="description">Configure the company, the users and the settings.</field>
+        <field name="sequence">40</field>
+    </record>
+</odoo>

@@ -1,0 +1,82 @@
+# Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
+"""MCP key wizard: creates the Odoo API key and its policy in one step."""
+
+from datetime import datetime
+
+from odoo.addons.mcp_server_multiplataform.models.mcp_compat import API_KEY_SCOPE_FOR_MCP
+from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
+from odoo.exceptions import AccessError, UserError
+from odoo.tests import tagged
+
+from odoo import Command
+
+# 20 random bytes in hexadecimal, see ``API_KEY_SIZE`` in ``odoo.addons.base.models.res_users``.
+KEY_LENGTH = 40
+
+
+@tagged("at_install")
+class TestMcpKeyWizard(McpTestCommon):
+    def setUp(self):
+        super().setUp()
+        self.wizards = self.env["mcp.key.wizard"].with_user(self.user_a)
+        self.apikeys = self.env["res.users.apikeys"].sudo()
+
+    def key_count(self):
+        return self.apikeys.search_count([("user_id", "=", self.user_a.id)])
+
+    def test_wizard_defaults_to_the_read_scope_and_a_bounded_expiration(self):
+        wizard = self.wizards.create({"name": "My MCP key"})
+        self.assertEqual(wizard.scope_ids, self.scope_read)
+        self.assertGreater(wizard.expiration_date, datetime.now())
+        self.assertLessEqual(wizard.expiration_date, self.expiration(30))
+
+    def test_wizard_creates_the_key_and_its_policy(self):
+        before = self.key_count()
+        scopes = self.scope_read | self.scope_billing
+        wizard = self.wizards.create({"name": "My MCP key", "scope_ids": [Command.set(scopes.ids)]})
+
+        action = wizard.action_create()
+
+        self.assertEqual(self.key_count(), before + 1)
+        self.assertEqual(len(wizard.key), KEY_LENGTH)
+        policy = wizard.policy_id
+        self.assertEqual(policy.user_id, self.user_a)
+        self.assertEqual(policy.name, "My MCP key")
+        self.assertEqual(policy.scope_ids, scopes)
+        self.assertTrue(policy.active)
+        policies = self.env["mcp.key.policy"]
+        self.assertEqual(policies.find_for_token(wizard.key, self.user_a.id), policy)
+        # the key is a valid Odoo bearer credential of its user (checked by base, see L12)
+        credentials_scope = API_KEY_SCOPE_FOR_MCP or "rpc"
+        uid = self.apikeys._check_credentials(scope=credentials_scope, key=wizard.key)
+        self.assertEqual(uid, self.user_a.id)
+        # the wizard is reopened to show the key
+        self.assertEqual(
+            (action["res_model"], action["res_id"], action["target"]),
+            ("mcp.key.wizard", wizard.id, "new"),
+        )
+
+    def test_wizard_shows_the_same_key_when_called_again(self):
+        wizard = self.wizards.create({"name": "My MCP key"})
+        wizard.action_create()
+        key, policy = wizard.key, wizard.policy_id
+        self.assertEqual(self.key_count(), 1)
+        wizard.action_create()
+        self.assertEqual((wizard.key, wizard.policy_id), (key, policy))
+        self.assertEqual(self.key_count(), 1)
+
+    def test_wizard_requires_at_least_one_scope(self):
+        wizard = self.wizards.create({"name": "No scope", "scope_ids": [Command.clear()]})
+        with self.assertRaises(UserError):
+            wizard.action_create()
+        self.assertEqual(self.key_count(), 0)
+        self.assertFalse(wizard.key)
+
+    def test_wizard_rejects_users_who_cannot_hold_an_api_key(self):
+        portal = self.create_user("mcp_portal", "base.group_portal")
+        wizard = self.env["mcp.key.wizard"].create(
+            {"name": "Portal", "expiration_date": self.expiration()}
+        )
+        with self.assertRaises(AccessError):
+            wizard.with_user(portal).action_create()
+        self.assertEqual(self.apikeys.search_count([("user_id", "=", portal.id)]), 0)

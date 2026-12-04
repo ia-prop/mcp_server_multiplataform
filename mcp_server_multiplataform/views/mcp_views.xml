@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details. -->
+<odoo>
+    <!-- key policies -->
+    <record id="view_mcp_key_policy_list" model="ir.ui.view">
+        <field name="name">mcp.key.policy.list</field>
+        <field name="model">mcp.key.policy</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="user_id"/>
+                <field name="scope_ids" widget="many2many_tags"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_mcp_key_policy_form" model="ir.ui.view">
+        <field name="name">mcp.key.policy.form</field>
+        <field name="model">mcp.key.policy</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="apikey_id" domain="[('user_id', '=', uid)]" options="{'no_create': True}"/>
+                            <field name="name"/>
+                            <field name="user_id"/>
+                            <field name="active" widget="boolean_toggle"/>
+                        </group>
+                        <group>
+                            <field name="scope_ids" widget="many2many_tags"/>
+                            <field name="permission_ids" readonly="1"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_mcp_key_policy_search" model="ir.ui.view">
+        <field name="name">mcp.key.policy.search</field>
+        <field name="model">mcp.key.policy</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="user_id"/>
+                <field name="scope_ids"/>
+                <filter name="filter_archived" string="Archived" domain="[('active', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+
+    <!-- permissions -->
+    <record id="view_mcp_permission_list" model="ir.ui.view">
+        <field name="name">mcp.permission.list</field>
+        <field name="model">mcp.permission</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="model"/>
+                <field name="operation"/>
+                <field name="action_id"/>
+                <field name="policy_id"/>
+                <field name="description"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_mcp_permission_form" model="ir.ui.view">
+        <field name="name">mcp.permission.form</field>
+        <field name="model">mcp.permission</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="model_id"/>
+                            <field name="operation"/>
+                            <field name="action_id" domain="[('model_id', '=', model_id)]"/>
+                        </group>
+                        <group>
+                            <field name="policy_id" options="{'no_create': True}"/>
+                            <field name="description"/>
+                            <field name="active" widget="boolean_toggle"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_mcp_permission_search" model="ir.ui.view">
+        <field name="name">mcp.permission.search</field>
+        <field name="model">mcp.permission</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="model"/>
+                <field name="operation"/>
+                <field name="action_id"/>
+                <field name="policy_id"/>
+                <filter name="filter_global" string="Global lines" domain="[('policy_id', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+
+    <!-- actions -->
+    <record id="view_mcp_action_list" model="ir.ui.view">
+        <field name="name">mcp.action.list</field>
+        <field name="model">mcp.action</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="name"/>
+                <field name="model"/>
+                <field name="method"/>
+                <field name="scope_id"/>
+                <field name="source"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_mcp_action_form" model="ir.ui.view">
+        <field name="name">mcp.action.form</field>
+        <field name="model">mcp.action</field>
+        <field name="arch" type="xml">
+            <form>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="name"/>
+                            <field name="model_id"/>
+                            <field name="method"/>
+                            <field name="scope_id"/>
+                            <field name="source"/>
+                        </group>
+                        <group>
+                            <field name="confirmation_required"/>
+                            <field name="destructive"/>
+                            <field name="idempotent"/>
+                            <field name="active" widget="boolean_toggle"/>
+                        </group>
+                    </group>
+                    <field name="description"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_mcp_action_search" model="ir.ui.view">
+        <field name="name">mcp.action.search</field>
+        <field name="model">mcp.action</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="model"/>
+                <field name="method"/>
+                <field name="scope_id"/>
+            </search>
+        </field>
+    </record>
+
+    <!-- audit log: created by the server only -->
+    <record id="view_mcp_audit_log_list" model="ir.ui.view">
+        <field name="name">mcp.audit.log.list</field>
+        <field name="model">mcp.audit.log</field>
+        <field name="arch" type="xml">
+            <list create="0" edit="0" delete="0">
+                <field name="create_date"/>
+                <field name="user_id"/>
+                <field name="operation"/>
+                <field name="model"/>
+                <field name="res_id"/>
+                <field name="success" widget="boolean_toggle"/>
+                <field name="duration_ms"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_mcp_audit_log_form" model="ir.ui.view">
+        <field name="name">mcp.audit.log.form</field>
+        <field name="model">mcp.audit.log</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0" delete="0">
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="create_date"/>
+                            <field name="request_id"/>
+                            <field name="user_id"/>
+                            <field name="apikey_id"/>
+                            <field name="scope_codes"/>
+                        </group>
+                        <group>
+                            <field name="operation"/>
+                            <field name="model"/>
+                            <field name="res_id"/>
+                            <field name="action_name"/>
+                            <field name="duration_ms"/>
+                            <field name="success" widget="boolean_toggle"/>
+                        </group>
+                    </group>
+                    <group>
+                        <field name="payload"/>
+                        <field name="result_summary"/>
+                        <field name="error_code"/>
+                        <field name="error_message"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_mcp_audit_log_search" model="ir.ui.view">
+        <field name="name">mcp.audit.log.search</field>
+        <field name="model">mcp.audit.log</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="user_id"/>
+                <field name="operation"/>
+                <field name="model"/>
+                <field name="request_id"/>
+                <filter name="filter_errors" string="Errors" domain="[('success', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+
+    <!-- key wizard -->
+    <record id="view_mcp_key_wizard_form" model="ir.ui.view">
+        <field name="name">mcp.key.wizard.form</field>
+        <field name="model">mcp.key.wizard</field>
+        <field name="arch" type="xml">
+            <form string="MCP Key">
+                <group>
+                    <group>
+                        <field name="name" readonly="key" placeholder="What is this key for?"/>
+                        <field name="expiration_date" readonly="key"/>
+                        <field name="scope_ids" widget="many2many_tags" readonly="key"/>
+                    </group>
+                    <group invisible="not key">
+                        <field name="key" readonly="1"/>
+                        <field name="policy_id" readonly="1"/>
+                    </group>
+                </group>
+                <button name="action_create" type="object" string="Generate Key" class="btn-primary" invisible="key"/>
+            </form>
+        </field>
+    </record>
+
+    <!-- actions and menus -->
+    <record id="action_mcp_key_policies" model="ir.actions.act_window">
+        <field name="name">MCP Keys</field>
+        <field name="res_model">mcp.key.policy</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Create your first MCP key</p>
+            <p>An MCP key links an Odoo API key to the scopes and permissions of an AI client.</p>
+        </field>
+    </record>
+    <record id="action_mcp_key_wizard" model="ir.actions.act_window">
+        <field name="name">New MCP Key</field>
+        <field name="res_model">mcp.key.wizard</field>
+        <field name="view_mode">form</field>
+        <field name="target">new</field>
+    </record>
+    <record id="action_mcp_permissions" model="ir.actions.act_window">
+        <field name="name">Permissions</field>
+        <field name="res_model">mcp.permission</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="action_mcp_actions" model="ir.actions.act_window">
+        <field name="name">Actions</field>
+        <field name="res_model">mcp.action</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="action_mcp_audit" model="ir.actions.act_window">
+        <field name="name">Audit Log</field>
+        <field name="res_model">mcp.audit.log</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <menuitem id="menu_mcp_root" name="MCP" groups="group_mcp_user" sequence="90"/>
+    <menuitem id="menu_mcp_key_policies" name="Keys" parent="menu_mcp_root" action="action_mcp_key_policies" sequence="10"/>
+    <menuitem id="menu_mcp_key_wizard" name="New Key" parent="menu_mcp_root" action="action_mcp_key_wizard" sequence="20"/>
+    <menuitem id="menu_mcp_permissions" name="Permissions" parent="menu_mcp_root" action="action_mcp_permissions" groups="group_mcp_admin" sequence="30"/>
+    <menuitem id="menu_mcp_actions" name="Actions" parent="menu_mcp_root" action="action_mcp_actions" groups="group_mcp_admin" sequence="40"/>
+    <menuitem id="menu_mcp_audit" name="Audit Log" parent="menu_mcp_root" action="action_mcp_audit" groups="group_mcp_admin" sequence="50"/>
+</odoo>

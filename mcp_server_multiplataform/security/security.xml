@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details. -->
+<odoo>
+    <record id="module_category_mcp" model="ir.module.category">
+        <field name="name">MCP Server</field>
+        <field name="sequence">25</field>
+    </record>
+
+    <record id="group_mcp_user" model="res.groups">
+        <field name="name">MCP User</field>
+        <field name="category_id" ref="module_category_mcp"/>
+        <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+        <field name="comment">Holds MCP keys: policies of own keys only, global permission lines.</field>
+    </record>
+
+    <record id="group_mcp_admin" model="res.groups">
+        <field name="name">MCP Administrator</field>
+        <field name="category_id" ref="module_category_mcp"/>
+        <field name="implied_ids" eval="[Command.link(ref('group_mcp_user')), Command.link(ref('base.group_erp_manager'))]"/>
+        <field name="comment">Manages scopes, permissions, actions and reads the audit log.</field>
+    </record>
+
+    <!-- key policies: a user sees the policies of own API keys only, an administrator all of them -->
+    <record id="rule_mcp_key_policy_user" model="ir.rule">
+        <field name="name">MCP key policy: own keys</field>
+        <field name="model_id" ref="model_mcp_key_policy"/>
+        <field name="groups" eval="[Command.link(ref('group_mcp_user'))]"/>
+        <field name="domain_force">[("apikey_id.user_id", "=", user.id)]</field>
+    </record>
+    <record id="rule_mcp_key_policy_admin" model="ir.rule">
+        <field name="name">MCP key policy: every key</field>
+        <field name="model_id" ref="model_mcp_key_policy"/>
+        <field name="groups" eval="[Command.link(ref('group_mcp_admin'))]"/>
+        <field name="domain_force">[(1, "=", 1)]</field>
+    </record>
+
+    <!-- permission lines: global lines and the lines of own keys; everything for administrators -->
+    <record id="rule_mcp_permission_user" model="ir.rule">
+        <field name="name">MCP permission: global lines and lines of own keys</field>
+        <field name="model_id" ref="model_mcp_permission"/>
+        <field name="groups" eval="[Command.link(ref('group_mcp_user'))]"/>
+        <field name="domain_force">["|", ("policy_id", "=", False), ("policy_id.apikey_id.user_id", "=", user.id)]</field>
+    </record>
+    <record id="rule_mcp_permission_admin" model="ir.rule">
+        <field name="name">MCP permission: every line</field>
+        <field name="model_id" ref="model_mcp_permission"/>
+        <field name="groups" eval="[Command.link(ref('group_mcp_admin'))]"/>
+        <field name="domain_force">[(1, "=", 1)]</field>
+    </record>
+</odoo>

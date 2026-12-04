@@ -1,0 +1,10 @@
+# Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
+from . import (
+    test_mcp_action,
+    test_mcp_audit_log,
+    test_mcp_key_policy,
+    test_mcp_key_wizard,
+    test_mcp_permission,
+    test_mcp_scope,
+    test_mcp_security,
+)

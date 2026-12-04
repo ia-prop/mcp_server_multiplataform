@@ -55,6 +55,8 @@ packages = ["src/odoo_mcp_multiplat"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
+# Odoo module tests run inside Odoo (tests/odoo/run_odoo_tests.sh), not under pytest.
+norecursedirs = [".*", "build", "dist", "venv", ".venv", "mcp_server_multiplataform"]
 addopts = "-q"
 
 [tool.coverage.run]
@@ -72,6 +74,8 @@ ignore = ["E501"]
 # Odoo manifests are, by Odoo convention, a bare dict literal at module level.
 [tool.ruff.lint.per-file-ignores]
 "**/__manifest__.py" = ["B018"]
+# Odoo test packages list their test modules as imports, by convention.
+"**/tests/__init__.py" = ["F401"]
 
 [tool.ruff.format]
 quote-style = "double"
