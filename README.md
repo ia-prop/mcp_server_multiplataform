@@ -10,7 +10,7 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 | Path | What | License |
 | --- | --- | --- |
-| `mcp_server_multiplataform/` | Odoo module: permissions, action registry, audit log, module self-description, invoice and EDI services | LGPL-3 |
+| `mcp_server_multiplataform/` | Odoo module: scoped API keys, permissions, action registry, audit log and the `/mcp_multiplat/call` JSON endpoint ([docs/odoo-core.md](docs/odoo-core.md)); invoice and EDI services are planned | LGPL-3 |
 | `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting, module-description schema | Apache-2.0 |
 | `docs/` | Documentation: [module self-description](docs/module-description.md), [CI and structural checks](docs/ci.md) | Apache-2.0 |
 | `tests/` | Python package tests | Apache-2.0 |
@@ -18,7 +18,19 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 ## Status
 
-Fase 0 (foundation): repository skeleton, module self-description schema, CI.
+Fase 0 (foundation) done: repository skeleton, module self-description schema, CI. Fase 1 in
+progress: the Odoo core (scoped keys, permissions, actions, audit log and the
+`/mcp_multiplat/call` endpoint) is implemented and documented.
+
+## Odoo module
+
+`mcp_server_multiplataform` gives an AI client one audited, scoped JSON entry point:
+`POST /mcp_multiplat/call`, authenticated with an Odoo API key (`Authorization: Bearer`).
+Each key carries a policy of scopes (`read`, `write`, `billing`, `admin`) and permission
+lines (model × operation); every operation runs as the key's user under the Odoo access
+rights, and every request is written to an audit log. Setup, the operations and their
+parameters, the error codes, a `curl` example, the audit trail, the Docker test runner and
+the Odoo 18/19/20 compatibility notes are in [docs/odoo-core.md](docs/odoo-core.md).
 
 ## Module self-description
 
