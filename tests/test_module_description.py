@@ -132,6 +132,13 @@ def test_load_description_rejects_invalid_json(tmp_path: Path) -> None:
         md.load_description(path)
 
 
+def test_load_description_rejects_invalid_utf8(tmp_path: Path) -> None:
+    path = tmp_path / "mcp.json"
+    path.write_bytes(b'{"summary": "caf\xe9"}')
+    with pytest.raises(md.DescriptionError, match="not valid UTF-8"):
+        md.load_description(path)
+
+
 def test_load_description_reports_every_error_with_the_file_name(
     account: dict, tmp_path: Path
 ) -> None:

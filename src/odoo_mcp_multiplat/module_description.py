@@ -122,6 +122,8 @@ def load_description(path: Path | str) -> dict[str, Any]:
         raw = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise DescriptionError(str(path), [f"cannot read file: {exc}"]) from None
+    except UnicodeDecodeError as exc:
+        raise DescriptionError(str(path), [f"not valid UTF-8: {exc}"]) from None
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:

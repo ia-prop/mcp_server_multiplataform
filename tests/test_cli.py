@@ -27,6 +27,19 @@ def test_help_lists_the_validate_description_command(capsys: pytest.CaptureFixtu
     assert "validate-description" in capsys.readouterr().out
 
 
+def test_help_lists_the_check_odoo_module_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    out = capsys.readouterr().out
+    assert "check-odoo-module" in out
+    assert "check the structure of Odoo module directories" in out
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["check-odoo-module", "--help"])
+
+    assert excinfo.value.code == 0
+    assert "PATH [PATH ...]" in capsys.readouterr().out
+
+
 # --- validate-description ------------------------------------------------------
 
 
@@ -70,3 +83,42 @@ def test_validate_description_requires_at_least_one_path(
 
     assert excinfo.value.code == 2
     assert "arguments" in capsys.readouterr().err
+
+
+# --- check-odoo-module ---------------------------------------------------------
+
+
+def write_module(path: Path, *, init: bool = True) -> Path:
+    """Create a minimal module directory (manifest with the four required keys)."""
+    path.mkdir()
+    (path / "__manifest__.py").write_text(
+        '{"name": "Demo", "version": "1.0", "license": "LGPL-3", "depends": ["base"]}\n',
+        encoding="utf-8",
+    )
+    if init:
+        (path / "__init__.py").write_text("", encoding="utf-8")
+    return path
+
+
+def test_check_odoo_module_accepts_a_valid_module(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = write_module(tmp_path / "demo_module")
+    assert main(["check-odoo-module", str(module)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("OK")
+    assert str(module) in out
+
+
+def test_check_odoo_module_reports_problems_and_exits_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    valid = write_module(tmp_path / "valid_module")
+    broken = write_module(tmp_path / "broken_module", init=False)
+
+    assert main(["check-odoo-module", str(valid), str(broken)]) == 1
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"OK {valid}"
+    assert lines[1] == f"ERROR {broken}"
+    assert lines[2:] == ["  - __init__.py: file not found"]

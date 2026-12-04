@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      # Make uv create the project environment with the matrix interpreter, and
+      # fail instead of re-resolving when uv.lock is out of date.
+      UV_PYTHON: ${{ matrix.python-version }}
+      UV_LOCKED: "1"
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+
+      - name: Install dependencies (runtime + dev group)
+        run: uv sync
+
+      - name: Lint (ruff check)
+        run: uv run ruff check .
+
+      - name: Check formatting (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Type check (ty)
+        run: uv run ty check
+
+      - name: Tests (pytest)
+        run: uv run pytest
+
+      - name: Validate the module description examples
+        run: >
+          uv run odoo-mcp-multiplat validate-description
+          examples/account.mcp.json examples/vet_appointment.mcp.json
+
+      - name: Check the structure of the Odoo module
+        run: >
+          uv run odoo-mcp-multiplat check-odoo-module mcp_server_multiplataform
+
+      - name: Build the distribution
+        run: uv build
+
+      - name: Check the wheel bundles the description schema
+        run: >
+          uv run python -m zipfile -l dist/*.whl
+          | grep "odoo_mcp_multiplat/schema/module-description-v1.json"

@@ -12,7 +12,7 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 | --- | --- | --- |
 | `mcp_server_multiplataform/` | Odoo module: permissions, action registry, audit log, module self-description, invoice and EDI services | LGPL-3 |
 | `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting, module-description schema | Apache-2.0 |
-| `docs/` | Documentation | Apache-2.0 |
+| `docs/` | Documentation: [module self-description](docs/module-description.md), [CI and structural checks](docs/ci.md) | Apache-2.0 |
 | `tests/` | Python package tests | Apache-2.0 |
 | `odd/tasks/` | Development feature documents | - |
 
@@ -42,8 +42,16 @@ uv run pytest           # tests
 uv run ruff check .     # lint
 uv run ruff format --check .
 uv run ty check         # type check
+uv run odoo-mcp-multiplat validate-description examples/account.mcp.json examples/vet_appointment.mcp.json
+uv run odoo-mcp-multiplat check-odoo-module mcp_server_multiplataform   # Odoo module structure
 uv run odoo-mcp-multiplat --version
 ```
+
+GitHub Actions runs the same checks on every push and pull request for Python
+3.10–3.13, then builds the package and verifies that the wheel bundles the
+description schema; see [docs/ci.md](docs/ci.md). `check-odoo-module` works on any
+module directory: it checks the manifest, the XML data files, an optional
+`static/description/mcp.json` and forbidden content, without executing module code.
 
 > **macOS note:** if the project lives in a folder synced by iCloud Drive or another
 > File Provider, the sync agent sets the `hidden` flag on the `.pth` files of an
