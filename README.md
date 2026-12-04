@@ -37,10 +37,20 @@ uv run odoo-mcp-multiplat validate-description path/to/module/static/description
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.10+.
 
 ```bash
-uv sync                 # create .venv and install runtime + dev dependencies
+uv sync                 # create the environment and install runtime + dev dependencies
 uv run pytest           # tests
 uv run ruff check .     # lint
 uv run ruff format --check .
 uv run ty check         # type check
 uv run odoo-mcp-multiplat --version
 ```
+
+> **macOS note:** if the project lives in a folder synced by iCloud Drive or another
+> File Provider, the sync agent sets the `hidden` flag on the `.pth` files of an
+> in-project `.venv`, and Python silently skips them (imports fail with
+> `ModuleNotFoundError`). Keep the environment outside the synced folder:
+>
+> ```bash
+> export UV_PROJECT_ENVIRONMENT="$HOME/.venvs/odoo-mcp-multiplat"
+> uv sync
+> ```
