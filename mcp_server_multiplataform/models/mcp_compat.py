@@ -7,7 +7,12 @@ from odoo import release
 # checked (``_check_apikey_credentials``: ``scope = %(scope)s``). Odoo 18 and 19 accept a
 # global key (no scope) and match it for any requested scope (``scope IS NULL OR scope = %s``).
 # MCP keys therefore carry ``mcp_multiplat`` on 20 and no scope on 18 and 19.
-API_KEY_SCOPE_FOR_MCP = "mcp_multiplat" if release.version_info >= (20, 0) else None
+ODOO_MAJOR = release.version_info[0]
+API_KEY_SCOPE_FOR_MCP = "mcp_multiplat" if ODOO_MAJOR >= 20 else None
+# Routing arguments of the ``auth="bearer"`` routes: Odoo 20 requires ``bearer_scope``
+# and accepts only keys carrying that scope; 18 and 19 accept the global MCP key as base
+# itself does, and reject the argument on a route.
+BEARER_ROUTE_KWARGS = {"bearer_scope": API_KEY_SCOPE_FOR_MCP} if ODOO_MAJOR >= 20 else {}
 
 
 def max_api_key_duration_days(user):

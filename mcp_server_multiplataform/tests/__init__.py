@@ -2,6 +2,7 @@
 from . import (
     test_mcp_action,
     test_mcp_audit_log,
+    test_mcp_controller,
     test_mcp_key_policy,
     test_mcp_key_wizard,
     test_mcp_permission,

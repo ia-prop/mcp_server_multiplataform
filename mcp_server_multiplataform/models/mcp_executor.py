@@ -1,0 +1,383 @@
+# Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
+"""MCP executor: runs one operation of a key policy with scope, permission and audit checks."""
+
+import json
+import time
+import uuid
+
+from odoo.addons.mcp_server_multiplataform.models.mcp_exceptions import McpError
+from odoo.exceptions import AccessError, UserError, ValidationError
+
+from odoo import api, models
+
+MAX_TEXT = 500
+SENSITIVE_PARTS = ("password", "secret", "token", "apikey")
+LIMIT_PARAMS = "mcp_server_multiplataform.%s_limit"
+DEFAULT_LIMITS = {"default": 25, "max": 100}
+
+# Operation -> scope code required on the key policy; ``None`` means the scope of the action.
+OPERATION_SCOPES = {
+    "capabilities": None,
+    "search_read": "read",
+    "read": "read",
+    "count": "read",
+    "create": "write",
+    "write": "write",
+    "unlink": "write",
+    "call_action": None,
+}
+# Operation -> permission operation checked on the key; ``call_action`` checks the
+# permission of the action.
+OPERATION_PERMISSIONS = {
+    "read": "read",
+    "search_read": "read",
+    "count": "read",
+    "create": "create",
+    "write": "write",
+    "unlink": "unlink",
+    "call_action": "action",
+}
+# Methods an action may never call: they bypass the record set or the access rules.
+ACTION_DENYLIST = frozenset(
+    {
+        "browse",
+        "copy",
+        "create",
+        "env",
+        "name_create",
+        "read",
+        "search",
+        "sudo",
+        "unlink",
+        "with_company",
+        "with_context",
+        "with_su",
+        "with_user",
+        "write",
+    }
+)
+
+
+def _int_or_none(value):
+    """Return ``value`` as an int, or None when it is not a plain integer."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _record_ids(value):
+    """Return ``value`` as a list of record ids, or raise ``invalid_request``."""
+    ids = [] if value is None else value
+    if not isinstance(ids, list) or any(_int_or_none(record_id) is None for record_id in ids):
+        raise McpError("invalid_request", "ids must be a list of record ids.", 400)
+    return ids
+
+
+class McpExecutor(models.AbstractModel):
+    _name = "mcp.executor"
+    _description = "MCP Operation Executor"
+
+    @api.model
+    def dispatch(self, policy, payload, request_id=None):
+        """Run the operation of ``payload`` for the key ``policy`` and return the ``result``.
+
+        Every failure raises ``McpError`` (with ``request_id`` attached) and, success or
+        failure, exactly one audit entry is written with the request id returned by the
+        controller.
+        """
+        policy = policy.sudo()
+        request_id = request_id or uuid.uuid4().hex
+        started = time.time()
+        info = {"operation": None, "model": None, "action_name": None, "res_id": None}
+        error = None
+        result = None
+        try:
+            result = self._run(policy, payload, info)
+        except McpError as mcp_error:
+            error = mcp_error
+        except Exception as exc:  # noqa: BLE001 - any other failure is reported, never hidden
+            error = McpError("unexpected_error", str(exc), 500)
+        self._audit(policy, payload, request_id, info, started, result, error)
+        if error:
+            error.request_id = request_id
+            raise error
+        return result
+
+    def _run(self, policy, payload, info):
+        """Apply the scope, permission and model checks, then run the operation."""
+        operation = payload.get("operation")
+        if operation not in OPERATION_SCOPES:
+            raise McpError("invalid_request", f"Unknown operation {operation!r}.", 400)
+        info["operation"] = operation
+        action = self.env["mcp.action"]
+        if operation == "call_action":
+            action = self._find_action(payload.get("action"))
+            info["action_name"] = action.name
+            info["model"] = action.model
+            scope_code = action.scope_id.code
+        else:
+            info["model"] = payload.get("model")
+            scope_code = OPERATION_SCOPES[operation]
+        self._check_scope(policy, scope_code)
+        if operation == "capabilities":
+            return self._capabilities(policy)
+        model_name = info["model"]
+        if not isinstance(model_name, str) or model_name not in self.env:
+            raise McpError("not_found", f"Unknown model {model_name!r}.", 404)
+        self._check_permission(
+            policy, model_name, OPERATION_PERMISSIONS[operation], info["action_name"]
+        )
+        # Every operation runs as the user of the key, never with the rights of the request.
+        model = self.env(user=policy.user_id.id, su=False)[model_name]
+        try:
+            # A savepoint keeps the cursor usable for the audit entry after a database error.
+            with self.env.cr.savepoint():
+                if operation == "call_action":
+                    return self._call_action(model, action, payload, info)
+                return getattr(self, f"_{operation}")(model, payload, info)
+        except McpError:
+            raise
+        except AccessError as exc:
+            raise McpError("access_error", str(exc), 403) from exc
+        except (ValidationError, UserError, ValueError) as exc:
+            raise McpError("validation_error", str(exc), 400) from exc
+
+    def _check_scope(self, policy, code):
+        """Raise ``scope_required`` unless the policy grants the scope ``code`` (any scope if None)."""
+        if code is None:
+            if not policy.scope_ids:
+                raise McpError("scope_required", "This key has no scope.", 403)
+            return
+        if not policy.has_scope(code):
+            raise McpError("scope_required", f"This key lacks the '{code}' scope", 403)
+
+    def _check_permission(self, policy, model, operation, action_name=None):
+        """Raise ``permission_denied`` unless a permission line of the key grants the operation."""
+        permissions = policy.sudo().effective_permissions()
+        if not permissions.allows(model, operation, action_name):
+            target = f"{operation} on {model!r}"
+            if action_name:
+                target += f" with action {action_name!r}"
+            raise McpError("permission_denied", f"This key may not {target}.", 403)
+
+    def _find_action(self, name):
+        """Return the active action ``name`` or raise ``not_found``."""
+        action = (
+            self.env["mcp.action"]
+            .sudo()
+            .search([("name", "=", name), ("active", "=", True)], limit=1)
+        )
+        if not action:
+            raise McpError("not_found", f"Unknown action {name!r}.", 404)
+        return action
+
+    def _limits(self):
+        """Return ``(default_limit, max_limit)`` from the system parameters, with sane defaults."""
+        icp = self.env["ir.config_parameter"].sudo()
+        limits = []
+        for key, fallback in DEFAULT_LIMITS.items():
+            try:
+                value = int(icp.get_param(LIMIT_PARAMS % key, fallback))
+            except (TypeError, ValueError):
+                value = fallback
+            limits.append(max(value, 1))
+        return tuple(limits)
+
+    # Operations
+
+    def _capabilities(self, policy):
+        user = policy.user_id
+        scope_codes = policy.scope_ids.mapped("code")
+        permissions = policy.sudo().effective_permissions()
+        actions = []
+        for action in self.env["mcp.action"].sudo().search([("active", "=", True)]):
+            if action.scope_id.code not in scope_codes:
+                continue
+            if not permissions.allows(action.model, "action", action.name):
+                continue
+            actions.append(
+                {
+                    "id": action.id,
+                    "name": action.name,
+                    "model": action.model,
+                    "method": action.method,
+                    "description": action.description,
+                    "scope": action.scope_id.code,
+                    "confirmation_required": action.confirmation_required,
+                    "destructive": action.destructive,
+                    "idempotent": action.idempotent,
+                }
+            )
+        default_limit, max_limit = self._limits()
+        return {
+            "user": {"id": user.id, "login": user.login, "name": user.name},
+            "scopes": scope_codes,
+            "permissions": [
+                {
+                    "model": line.model,
+                    "operation": line.operation,
+                    "action": line.action_id.name or None,
+                }
+                for line in permissions
+            ],
+            "actions": actions,
+            "limits": {"default_limit": default_limit, "max_limit": max_limit},
+        }
+
+    def _domain(self, payload):
+        domain = payload.get("domain") or []
+        if not isinstance(domain, list):
+            raise McpError("invalid_request", "domain must be a list (an Odoo domain).", 400)
+        return domain
+
+    def _search_read(self, model, payload, info):
+        default_limit, max_limit = self._limits()
+        limit = _int_or_none(payload.get("limit"))
+        if limit is None or limit < 1:
+            limit = default_limit
+        limit = min(limit, max_limit)
+        offset = _int_or_none(payload.get("offset")) or 0
+        if offset < 0:
+            raise McpError("invalid_request", "offset must be a positive integer.", 400)
+        order = payload.get("order")
+        domain = self._domain(payload)
+        total = model.search_count(domain)
+        records = model.search(domain, offset=offset, limit=limit, order=order)
+        return {
+            "records": records.read(payload.get("fields") or []),
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+
+    def _read(self, model, payload, info):
+        ids = _record_ids(payload.get("ids"))
+        records = model.browse(ids).exists()
+        info["res_id"] = ids[0] if ids else None
+        return {
+            "records": records.read(payload.get("fields") or []),
+            "missing": [record_id for record_id in ids if record_id not in records.ids],
+        }
+
+    def _count(self, model, payload, info):
+        return {"count": model.search_count(self._domain(payload))}
+
+    def _create(self, model, payload, info):
+        values = payload.get("values")
+        if not isinstance(values, dict):
+            raise McpError("invalid_request", "values must be an object of field values.", 400)
+        record = model.create(values)
+        info["res_id"] = record.id
+        fields = payload.get("fields") or []
+        return {"id": record.id, "record": record.read(fields)[0] if fields else None}
+
+    def _write(self, model, payload, info):
+        ids = _record_ids(payload.get("ids"))
+        values = payload.get("values")
+        if not isinstance(values, dict):
+            raise McpError("invalid_request", "values must be an object of field values.", 400)
+        records = model.browse(ids).exists()
+        missing = [record_id for record_id in ids if record_id not in records.ids]
+        if missing:
+            raise McpError("not_found", f"Records not found on {model._name}: {missing}.", 404)
+        records.write(values)
+        return {"updated": records.ids}
+
+    def _unlink(self, model, payload, info):
+        ids = _record_ids(payload.get("ids"))
+        records = model.browse(ids).exists()
+        missing = [record_id for record_id in ids if record_id not in records.ids]
+        if missing:
+            raise McpError("not_found", f"Records not found on {model._name}: {missing}.", 404)
+        records.unlink()
+        return {"deleted": records.ids}
+
+    def _call_action(self, model, action, payload, info):
+        ids = _record_ids(payload.get("ids"))
+        info["res_id"] = ids[0] if ids else None
+        if action.confirmation_required and payload.get("confirmed") is not True:
+            raise McpError(
+                "confirmation_required",
+                f"The action {action.name!r} requires the confirmation of the user.",
+                409,
+                details={
+                    "action": action.name,
+                    "description": action.description,
+                    "model": action.model,
+                    "ids": ids,
+                    "destructive": action.destructive,
+                    "confirmation_required": True,
+                },
+            )
+        method_name = action.method
+        if (
+            method_name in ACTION_DENYLIST
+            or method_name.startswith("_")
+            or not callable(getattr(model, method_name, None))
+        ):
+            raise McpError(
+                "invalid_request",
+                f"The method {method_name!r} is not an allowed action method.",
+                400,
+            )
+        kwargs = payload.get("kwargs") or {}
+        if not isinstance(kwargs, dict):
+            raise McpError("invalid_request", "kwargs must be an object of keyword arguments.", 400)
+        records = model.browse(ids).exists()
+        result = getattr(records, method_name)(**kwargs)
+        return {"result": self._jsonable(result), "ids": records.ids}
+
+    # Audit
+
+    def _audit(self, policy, payload, request_id, info, started, result, error):
+        """Write the audit entry of one dispatch, whatever the rights of the current user."""
+        model = info["model"]
+        self.env["mcp.audit.log"].sudo()._log(
+            request_id=request_id,
+            user_id=policy.user_id.id,
+            apikey_id=policy.apikey_id.id,
+            scope_codes=",".join(policy.scope_ids.mapped("code")),
+            operation=info["operation"],
+            model=model if isinstance(model, str) else None,
+            res_id=info["res_id"],
+            action_name=info["action_name"],
+            payload=self._sanitize(payload),
+            result_summary=json.dumps(self._jsonable(result), default=str)[:MAX_TEXT]
+            if result is not None
+            else None,
+            success=error is None,
+            error_code=error.code if error else None,
+            error_message=error.message if error else None,
+            duration_ms=int((time.time() - started) * 1000),
+        )
+
+    @api.model
+    def _sanitize(self, value):
+        """Drop the sensitive keys of the payload and truncate its strings."""
+        if isinstance(value, dict):
+            return {
+                key: self._sanitize(item) for key, item in value.items() if not self._sensitive(key)
+            }
+        if isinstance(value, (list, tuple)):
+            return [self._sanitize(item) for item in value]
+        if isinstance(value, str) and len(value) > MAX_TEXT:
+            return value[:MAX_TEXT]
+        return value
+
+    @staticmethod
+    def _sensitive(key):
+        lowered = str(key).lower()
+        return lowered == "key" or any(part in lowered for part in SENSITIVE_PARTS)
+
+    @api.model
+    def _jsonable(self, value):
+        """Return a JSON-serializable copy of ``value`` (record sets as model and ids)."""
+        if isinstance(value, models.BaseModel):
+            return {"model": value._name, "ids": value.ids}
+        if isinstance(value, dict):
+            return {str(key): self._jsonable(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [self._jsonable(item) for item in value]
+        if value is None or isinstance(value, (bool, int, float, str)):
+            return value
+        return str(value)

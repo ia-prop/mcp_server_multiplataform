@@ -1,0 +1,333 @@
+# Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
+"""MCP controller: the ``/mcp_multiplat/call`` and ``/mcp_multiplat/health`` routes."""
+
+import json
+
+from odoo.addons.mcp_server_multiplataform.models.mcp_compat import ODOO_MAJOR
+from odoo.addons.mcp_server_multiplataform.tests.mcp_http_test_common import (
+    CALL_URL,
+    HEALTH_URL,
+    JSON_HEADERS,
+    McpHttpTestCommon,
+)
+from odoo.tests import tagged
+
+MAX_LIMIT_PARAM = "mcp_server_multiplataform.max_limit"
+PARTNER = "res.partner"
+AUDIT_LOG = "mcp.audit.log"
+MISSING_ID = 999_999_999
+
+
+@tagged("post_install", "-at_install")
+class TestMcpController(McpHttpTestCommon):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.partner_model = cls.env["ir.model"].sudo().search([("model", "=", PARTNER)])
+        cls.partner_ids = cls.partners.ids
+        cls.archive_action = (
+            cls.env["mcp.action"]
+            .sudo()
+            .create(
+                {
+                    "name": "archive_partners",
+                    "description": "Archive the given partners",
+                    "model_id": cls.partner_model.id,
+                    "method": "action_archive",
+                    "scope_id": cls.scope_write.id,
+                    "confirmation_required": True,
+                }
+            )
+        )
+
+    def setUp(self):
+        super().setUp()
+        # A second key of another user, without any policy.
+        self.key_b = self.generate_key(self.user_b)
+
+    def read_policy(self, *permissions):
+        """Give ``user_http`` the read scope with ``permissions`` and return the policy."""
+        return self.mcp_key_policy(self.user_http, [self.scope_read], permissions)
+
+    def write_policy(self, *permissions):
+        """Give ``user_http`` the read and write scopes with ``permissions``."""
+        return self.mcp_key_policy(self.user_http, [self.scope_read, self.scope_write], permissions)
+
+    def assertError(self, status, body, code):  # noqa: N802
+        """Assert that ``(status, body)`` is the failure envelope of ``code``."""
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"]["code"], code)
+        self.assertTrue(body["request_id"])
+
+    # Entry rules
+
+    def test_health_is_public(self):
+        status, body = self.get(HEALTH_URL)
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            body, {"status": "ok", "module": "mcp_server_multiplataform", "odoo_major": ODOO_MAJOR}
+        )
+
+    def test_call_without_policy_is_forbidden(self):
+        status, body = self.call({"operation": "capabilities"}, key=self.key_b)
+        self.assertError(status, body, "no_policy")
+        self.assertEqual(status, 403)
+
+    def test_call_with_invalid_token_is_unauthorized(self):
+        status, body = self.call({"operation": "capabilities"}, key="not-a-key")
+        self.assertEqual(status, 401)
+
+    def test_call_with_a_non_object_body_is_a_bad_request(self):
+        self.read_policy()
+        headers = {**JSON_HEADERS, "Authorization": f"Bearer {self.key_http}"}
+        response = self.url_open(CALL_URL, data=json.dumps([1, 2]), headers=headers)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "invalid_request")
+
+    def test_unknown_operation_is_a_bad_request(self):
+        self.read_policy()
+        status, body = self.call({"operation": "drop_tables"})
+        self.assertEqual(status, 400)
+        self.assertError(status, body, "invalid_request")
+
+    def test_unknown_model_is_not_found(self):
+        self.read_policy((PARTNER, "read"))
+        status, body = self.call({"operation": "count", "model": "no.such.model"})
+        self.assertEqual(status, 404)
+        self.assertError(status, body, "not_found")
+
+    # Scope and permission rules
+
+    def test_capabilities_lists_the_key_policy(self):
+        self.write_policy((PARTNER, "read"), (PARTNER, "action", "archive_partners"))
+        status, body = self.call({"operation": "capabilities"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["ok"])
+        self.assertTrue(body["request_id"])
+        result = body["result"]
+        self.assertEqual(
+            result["user"],
+            {"id": self.user_http.id, "login": "mcp_http_user", "name": "mcp_http_user"},
+        )
+        self.assertEqual(sorted(result["scopes"]), ["read", "write"])
+        self.assertIn(
+            {"model": PARTNER, "operation": "read", "action": None}, result["permissions"]
+        )
+        self.assertIn(
+            {"model": PARTNER, "operation": "action", "action": "archive_partners"},
+            result["permissions"],
+        )
+        self.assertEqual(len(result["actions"]), 1)
+        archive = result["actions"][0]
+        self.assertEqual(archive["name"], "archive_partners")
+        self.assertEqual(archive["method"], "action_archive")
+        self.assertEqual(archive["scope"], "write")
+        self.assertTrue(archive["confirmation_required"])
+        self.assertFalse(archive["destructive"])
+        self.assertEqual(result["limits"], {"default_limit": 25, "max_limit": 100})
+
+    def test_operation_without_scope_is_forbidden(self):
+        self.mcp_key_policy(self.user_http, [self.scope_billing], [(PARTNER, "read")])
+        status, body = self.call({"operation": "search_read", "model": PARTNER})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+        self.assertIn("'read'", body["error"]["message"])
+
+    def test_operation_without_permission_is_forbidden(self):
+        self.read_policy()
+        status, body = self.call({"operation": "count", "model": PARTNER})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "permission_denied")
+
+    def test_call_action_without_its_scope_is_forbidden(self):
+        self.read_policy((PARTNER, "action"))
+        status, body = self.call({"operation": "call_action", "action": "archive_partners"})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+        self.assertIn("'write'", body["error"]["message"])
+
+    # Operations
+
+    def test_search_read_respects_the_limits(self):
+        self.env["ir.config_parameter"].sudo().set_param(MAX_LIMIT_PARAM, "5")
+        self.read_policy((PARTNER, "read"))
+        domain = [("name", "like", "MCP HTTP partner")]
+        request = {
+            "operation": "search_read",
+            "model": PARTNER,
+            "domain": domain,
+            "fields": ["name"],
+        }
+        status, body = self.call({**request, "limit": 50})
+        self.assertEqual(status, 200)
+        result = body["result"]
+        self.assertEqual(result["total"], 8)
+        self.assertEqual(result["limit"], 5)
+        self.assertEqual(len(result["records"]), 5)
+        self.assertEqual(set(result["records"][0]), {"id", "name"})
+        # Without a limit the default applies, clamped to the maximum.
+        status, body = self.call(request)
+        result = body["result"]
+        self.assertEqual((status, result["limit"], len(result["records"])), (200, 5, 5))
+        status, body = self.call({**request, "offset": 6})
+        result = body["result"]
+        self.assertEqual((status, result["offset"], len(result["records"])), (200, 6, 2))
+
+    def test_count(self):
+        self.read_policy((PARTNER, "read"))
+        status, body = self.call(
+            {"operation": "count", "model": PARTNER, "domain": [("name", "like", "MCP HTTP")]}
+        )
+        self.assertEqual((status, body["result"]), (200, {"count": 8}))
+
+    def test_create_partner(self):
+        self.write_policy((PARTNER, "create"))
+        status, body = self.call(
+            {
+                "operation": "create",
+                "model": PARTNER,
+                "values": {"name": "Created by MCP"},
+                "fields": ["name"],
+            }
+        )
+        self.assertEqual(status, 200)
+        result = body["result"]
+        self.assertEqual(result["record"], {"id": result["id"], "name": "Created by MCP"})
+        self.assertEqual(self.env[PARTNER].browse(result["id"]).name, "Created by MCP")
+
+    def test_read_write_and_unlink_partner(self):
+        self.write_policy((PARTNER, "read"), (PARTNER, "write"), (PARTNER, "unlink"))
+        partner, other = self.partners[0], self.partners[1]
+        status, body = self.call(
+            {
+                "operation": "read",
+                "model": PARTNER,
+                "ids": [partner.id, MISSING_ID],
+                "fields": ["name"],
+            }
+        )
+        result = body["result"]
+        self.assertEqual(status, 200)
+        self.assertEqual([record["id"] for record in result["records"]], [partner.id])
+        self.assertEqual(result["missing"], [MISSING_ID])
+        status, body = self.call(
+            {
+                "operation": "write",
+                "model": PARTNER,
+                "ids": [partner.id],
+                "values": {"name": "Renamed"},
+            }
+        )
+        self.assertEqual((status, body["result"]), (200, {"updated": [partner.id]}))
+        self.assertEqual(self.env[PARTNER].browse(partner.id).name, "Renamed")
+        status, body = self.call(
+            {"operation": "write", "model": PARTNER, "ids": [MISSING_ID], "values": {"name": "x"}}
+        )
+        self.assertEqual(status, 404)
+        self.assertError(status, body, "not_found")
+        status, body = self.call({"operation": "unlink", "model": PARTNER, "ids": [other.id]})
+        self.assertEqual((status, body["result"]), (200, {"deleted": [other.id]}))
+        self.assertFalse(self.env[PARTNER].browse(other.id).exists())
+
+    def test_read_audit_log_as_plain_user_is_denied(self):
+        audit = self.env["mcp.audit.log"].sudo()._log(operation="test")
+        self.read_policy((AUDIT_LOG, "read"))
+        status, body = self.call({"operation": "read", "model": AUDIT_LOG, "ids": [audit.id]})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "access_error")
+
+    def test_call_action_requires_confirmation(self):
+        self.write_policy((PARTNER, "action"))
+        ids = self.partner_ids[:2]
+        status, body = self.call(
+            {"operation": "call_action", "action": "archive_partners", "ids": ids}
+        )
+        self.assertEqual(status, 409)
+        self.assertError(status, body, "confirmation_required")
+        details = body["error"]["details"]
+        self.assertEqual(details["action"], "archive_partners")
+        self.assertEqual(details["description"], "Archive the given partners")
+        self.assertEqual(details["model"], PARTNER)
+        self.assertEqual(details["ids"], ids)
+        self.assertTrue(details["confirmation_required"])
+        self.assertTrue(all(self.env[PARTNER].browse(ids).mapped("active")))
+
+    def test_call_action_confirmed(self):
+        self.write_policy((PARTNER, "action"))
+        ids = self.partner_ids[:2]
+        status, body = self.call(
+            {
+                "operation": "call_action",
+                "action": "archive_partners",
+                "ids": ids,
+                "confirmed": True,
+            }
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body["result"]["ids"], ids)
+        self.assertNotIn(True, self.env[PARTNER].browse(ids).mapped("active"))
+
+    def test_call_action_with_denylisted_method_is_rejected(self):
+        self.env["mcp.action"].sudo().create(
+            {
+                "name": "sudo_partners",
+                "model_id": self.partner_model.id,
+                "method": "sudo",
+                "scope_id": self.scope_write.id,
+            }
+        )
+        self.write_policy((PARTNER, "action"))
+        payload = {
+            "operation": "call_action",
+            "action": "sudo_partners",
+            "ids": self.partner_ids[:1],
+        }
+        status, body = self.call(payload)
+        self.assertEqual(status, 400)
+        self.assertError(status, body, "invalid_request")
+
+    def test_call_action_unknown_is_not_found(self):
+        self.write_policy((PARTNER, "action"))
+        status, body = self.call({"operation": "call_action", "action": "no_such_action"})
+        self.assertEqual(status, 404)
+        self.assertError(status, body, "not_found")
+
+    # Audit
+
+    def test_audit_rows_record_success_and_failure(self):
+        self.read_policy((PARTNER, "read"))
+        status_ok, body_ok = self.call(
+            {
+                "operation": "count",
+                "model": PARTNER,
+                "domain": [],
+                "password": "hidden",
+                "nested": {"token": "hidden", "name": "kept"},
+            }
+        )
+        status_ko, body_ko = self.call({"operation": "no_such_operation"})
+        self.assertEqual((status_ok, status_ko), (200, 400))
+        logs = (
+            self.env["mcp.audit.log"]
+            .sudo()
+            .search([("request_id", "in", [body_ok["request_id"], body_ko["request_id"]])])
+        )
+        self.assertEqual(len(logs), 2)
+        ok = logs.filtered("success")
+        ko = logs - ok
+        self.assertEqual(ok.request_id, body_ok["request_id"])
+        self.assertEqual(ok.operation, "count")
+        self.assertEqual(ok.model, PARTNER)
+        self.assertEqual(ok.user_id, self.user_http)
+        self.assertEqual(ok.apikey_id, self.apikey_of(self.user_http))
+        self.assertEqual(set(ok.scope_codes.split(",")), {"read"})
+        self.assertNotIn("password", ok.payload)
+        self.assertNotIn("token", ok.payload["nested"])
+        self.assertEqual(ok.payload["nested"]["name"], "kept")
+        self.assertIn("count", ok.result_summary)
+        self.assertFalse(ok.error_code)
+        self.assertGreaterEqual(ok.duration_ms, 0)
+        self.assertEqual(ko.request_id, body_ko["request_id"])
+        self.assertEqual(ko.error_code, "invalid_request")
+        self.assertTrue(ko.error_message)
+        self.assertFalse(ko.result_summary)
