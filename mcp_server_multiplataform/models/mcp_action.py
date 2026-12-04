@@ -15,7 +15,13 @@ class McpAction(models.Model):
     name = fields.Char(required=True, index=True)
     description = fields.Text(translate=True)
     model_id = fields.Many2one("ir.model", required=True, ondelete="cascade", index=True)
-    model = fields.Char(related="model_id.model", store=True, readonly=True, index=True)
+    model = fields.Char(
+        related="model_id.model",
+        store=True,
+        readonly=True,
+        index=True,
+        string="Model (technical name)",
+    )
     method = fields.Char(
         required=True,
         help="Public method of the model called by the action, for instance ``action_archive``.",

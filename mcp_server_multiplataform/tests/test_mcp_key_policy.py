@@ -46,6 +46,9 @@ class TestMcpKeyPolicy(McpTestCommon):
         self.assertEqual(policies.find_for_token(self.key_a, self.user_a.id), self.policy_a)
         self.assertEqual(policies.find_for_token(self.key_b, self.user_b.id), self.policy_b)
 
+    def test_find_for_token_is_not_callable_by_rpc(self):
+        self.assertIs(self.env["mcp.key.policy"].find_for_token._api_private, True)
+
     def test_find_for_token_rejects_a_wrong_token(self):
         policies = self.env["mcp.key.policy"]
         self.assertFalse(policies.find_for_token("not-a-key", self.user_a.id))
@@ -67,7 +70,12 @@ class TestMcpKeyPolicy(McpTestCommon):
 
     def test_find_for_token_ignores_an_archived_policy(self):
         self.policy_a.active = False
-        self.assertFalse(self.env["mcp.key.policy"].find_for_token(self.key_a, self.user_a.id))
+        policies = self.env["mcp.key.policy"]
+        self.assertFalse(policies.find_for_token(self.key_a, self.user_a.id))
+        # the archived policy is excluded explicitly, whatever the active_test context
+        self.assertFalse(
+            policies.with_context(active_test=False).find_for_token(self.key_a, self.user_a.id)
+        )
 
     def test_has_scope(self):
         self.assertTrue(self.policy_a.has_scope("read"))

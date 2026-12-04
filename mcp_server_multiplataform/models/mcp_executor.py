@@ -2,6 +2,7 @@
 """MCP executor: runs one operation of a key policy with scope, permission and audit checks."""
 
 import json
+import logging
 import time
 import uuid
 
@@ -10,8 +11,23 @@ from odoo.exceptions import AccessError, UserError, ValidationError
 
 from odoo import api, models
 
+_logger = logging.getLogger(__name__)
+
 MAX_TEXT = 500
-SENSITIVE_PARTS = ("password", "secret", "token", "apikey")
+# Parts of a key name that mark a secret, compared after lowercasing and reading ``-`` and
+# spaces as ``_`` (``X-Api-Key`` reads as ``x_api_key``).
+SENSITIVE_PARTS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "apikey",
+    "api_key",
+    "access_key",
+    "private_key",
+    "credential",
+    "authorization",
+)
 LIMIT_PARAMS = "mcp_server_multiplataform.%s_limit"
 DEFAULT_LIMITS = {"default": 25, "max": 100}
 
@@ -37,20 +53,35 @@ OPERATION_PERMISSIONS = {
     "unlink": "unlink",
     "call_action": "action",
 }
-# Methods an action may never call: they bypass the record set or the access rules.
+# Methods an action may never call: they bypass the record set, the ``read`` line or the
+# access rules.
 ACTION_DENYLIST = frozenset(
     {
         "browse",
         "copy",
         "create",
         "env",
+        "exists",
+        "fetch",
+        "filtered",
+        "load",
+        "mapped",
         "name_create",
+        "name_search",
         "read",
+        "read_group",
         "search",
+        "search_count",
+        "search_fetch",
+        "search_read",
+        "sorted",
         "sudo",
         "unlink",
+        "update",
         "with_company",
         "with_context",
+        "with_env",
+        "with_prefetch",
         "with_su",
         "with_user",
         "write",
@@ -65,6 +96,51 @@ def _int_or_none(value):
     return value
 
 
+def _is_str(value):
+    """Return whether ``value`` is a string."""
+    return isinstance(value, str)
+
+
+def _is_str_list(value):
+    """Return whether ``value`` is a list of strings."""
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _is_id_list(value):
+    """Return whether ``value`` is a list of plain integers."""
+    return isinstance(value, list) and all(_int_or_none(item) is not None for item in value)
+
+
+def _is_uint(value):
+    """Return whether ``value`` is a plain integer greater than or equal to 0."""
+    return _int_or_none(value) is not None and value >= 0
+
+
+# Optional parameter -> (type or callable check, description used in the error message).
+PARAMETER_TYPES = (
+    ("model", _is_str, "a model name"),
+    ("action", _is_str, "an action name"),
+    ("fields", _is_str_list, "a list of field names"),
+    ("domain", list, "a list (an Odoo domain)"),
+    ("ids", _is_id_list, "a list of record ids"),
+    ("order", _is_str, "a string"),
+    ("limit", _is_uint, "a positive integer"),
+    ("offset", _is_uint, "a positive integer"),
+    ("kwargs", dict, "an object of keyword arguments"),
+    ("values", dict, "an object of field values"),
+)
+
+
+def _check_parameter_types(payload):
+    """Raise ``invalid_request`` when an optional parameter of ``payload`` has a wrong type."""
+    for name, check, expected in PARAMETER_TYPES:
+        value = payload.get(name)
+        if value is not None and not (
+            isinstance(value, check) if isinstance(check, type) else check(value)
+        ):
+            raise McpError("invalid_request", f"{name} must be {expected}.", 400)
+
+
 def _record_ids(value):
     """Return ``value`` as a list of record ids, or raise ``invalid_request``."""
     ids = [] if value is None else value
@@ -77,13 +153,15 @@ class McpExecutor(models.AbstractModel):
     _name = "mcp.executor"
     _description = "MCP Operation Executor"
 
+    @api.private
     @api.model
     def dispatch(self, policy, payload, request_id=None):
         """Run the operation of ``payload`` for the key ``policy`` and return the ``result``.
 
         Every failure raises ``McpError`` (with ``request_id`` attached) and, success or
         failure, exactly one audit entry is written with the request id returned by the
-        controller.
+        controller. The text of an unexpected failure stays in the log and in the audit
+        entry; the controller answers a generic message with the request id.
         """
         policy = policy.sudo()
         request_id = request_id or uuid.uuid4().hex
@@ -96,19 +174,32 @@ class McpExecutor(models.AbstractModel):
         except McpError as mcp_error:
             error = mcp_error
         except Exception as exc:  # noqa: BLE001 - any other failure is reported, never hidden
-            error = McpError("unexpected_error", str(exc), 500)
+            error = self._unexpected_error(exc, request_id)
         self._audit(policy, payload, request_id, info, started, result, error)
         if error:
             error.request_id = request_id
             raise error
         return result
 
+    @api.model
+    def _unexpected_error(self, exc, request_id):
+        """Log ``exc`` with its traceback and return its 500 error, internal for the client."""
+        _logger.error(
+            "MCP request %s failed with %s: %s",
+            request_id,
+            type(exc).__name__,
+            exc,
+            exc_info=exc,
+        )
+        return McpError("unexpected_error", f"{type(exc).__name__}: {exc}", 500, internal=True)
+
     def _run(self, policy, payload, info):
         """Apply the scope, permission and model checks, then run the operation."""
         operation = payload.get("operation")
-        if operation not in OPERATION_SCOPES:
+        if not isinstance(operation, str) or operation not in OPERATION_SCOPES:
             raise McpError("invalid_request", f"Unknown operation {operation!r}.", 400)
         info["operation"] = operation
+        _check_parameter_types(payload)
         action = self.env["mcp.action"]
         if operation == "call_action":
             action = self._find_action(payload.get("action"))
@@ -139,8 +230,13 @@ class McpExecutor(models.AbstractModel):
             raise
         except AccessError as exc:
             raise McpError("access_error", str(exc), 403) from exc
-        except (ValidationError, UserError, ValueError) as exc:
+        except (ValidationError, UserError) as exc:
+            # a business validation message is meant for the user
             raise McpError("validation_error", str(exc), 400) from exc
+        except ValueError as exc:
+            # The ORM raises ValueError on a bad domain or an unknown field name: the detail
+            # goes to the audit entry, the client only learns that its parameters are invalid.
+            raise McpError("invalid_request", str(exc), 400, internal=True) from exc
 
     def _check_scope(self, policy, code):
         """Raise ``scope_required`` unless the policy grants the scope ``code`` (any scope if None)."""
@@ -342,7 +438,9 @@ class McpExecutor(models.AbstractModel):
             res_id=info["res_id"],
             action_name=info["action_name"],
             payload=self._sanitize(payload),
-            result_summary=json.dumps(self._jsonable(result), default=str)[:MAX_TEXT]
+            result_summary=json.dumps(self._jsonable(self._sanitize(result)), default=str)[
+                :MAX_TEXT
+            ]
             if result is not None
             else None,
             success=error is None,
@@ -353,7 +451,7 @@ class McpExecutor(models.AbstractModel):
 
     @api.model
     def _sanitize(self, value):
-        """Drop the sensitive keys of the payload and truncate its strings."""
+        """Drop the sensitive keys of the payload or result and truncate its strings."""
         if isinstance(value, dict):
             return {
                 key: self._sanitize(item) for key, item in value.items() if not self._sensitive(key)
@@ -366,7 +464,8 @@ class McpExecutor(models.AbstractModel):
 
     @staticmethod
     def _sensitive(key):
-        lowered = str(key).lower()
+        """Return whether the name ``key`` marks a secret, whatever its case or separators."""
+        lowered = str(key).lower().replace("-", "_").replace(" ", "_")
         return lowered == "key" or any(part in lowered for part in SENSITIVE_PARTS)
 
     @api.model

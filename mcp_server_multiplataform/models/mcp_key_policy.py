@@ -56,15 +56,15 @@ class McpKeyPolicy(models.Model):
         )
 
     @api.model
-    def find_for_token(self, token, uid=None):
-        """Return the active policy of the MCP key whose raw token is ``token``.
+    def _apikey_id_for_token(self, token, uid=None):
+        """Return the id of the API key whose raw token is ``token`` and whose user is ``uid``.
 
         The candidates are selected on the index prefix of the key, then the full hash is
-        verified with the crypt context of Odoo base. An unknown, expired or archived key,
-        a key of another user than ``uid``, or a call without ``uid`` returns no record.
+        verified with the crypt context of Odoo base. An unknown, expired or disabled key,
+        a key of another user than ``uid``, or a call without ``uid`` returns None.
         """
         if not token or uid is None:
-            return self.browse()
+            return None
         self.env["res.users.apikeys"].flush_model()
         self.env.cr.execute(
             SQL(
@@ -81,9 +81,24 @@ class McpKeyPolicy(models.Model):
         )
         for key_id, key_user_id, hashed in self.env.cr.fetchall():
             if key_user_id == uid and KEY_CRYPT_CONTEXT.verify(token, hashed):
-                policy = self.sudo().search([("apikey_id", "=", key_id)], limit=1)
-                return self.browse(policy.ids)
-        return self.browse()
+                return key_id
+        return None
+
+    @api.private
+    @api.model
+    def find_for_token(self, token, uid=None):
+        """Return the active policy of the MCP key whose raw token is ``token``.
+
+        The key is found by ``_apikey_id_for_token``: an unknown, expired or disabled key,
+        a key of another user than ``uid``, or a call without ``uid`` returns no record. The
+        policy is selected with its ``active`` flag explicitly, so an archived policy is
+        never returned whatever the ``active_test`` of the environment.
+        """
+        key_id = self._apikey_id_for_token(token, uid)
+        if not key_id:
+            return self.browse()
+        policy = self.sudo().search([("apikey_id", "=", key_id), ("active", "=", True)], limit=1)
+        return self.browse(policy.ids)
 
 
 class ResUsersApikeys(models.Model):

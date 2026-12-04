@@ -31,3 +31,18 @@ class McpAuditLog(models.Model):
     def _log(self, **values):
         """Create one entry whatever the rights of the current user (the caller may be a plain user)."""
         return self.sudo().create(values)
+
+    @api.model
+    def _log_rejected(self, request_id, error):
+        """Audit a request rejected before the executor: its user is known, its policy is not.
+
+        The entry carries no API key, scope, operation or payload: only who was rejected,
+        with which error.
+        """
+        return self._log(
+            request_id=request_id,
+            user_id=self.env.uid,
+            success=False,
+            error_code=error.code,
+            error_message=error.message,
+        )

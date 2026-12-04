@@ -2,8 +2,8 @@
 """MCP controller: the ``/mcp_multiplat/call`` and ``/mcp_multiplat/health`` routes."""
 
 import json
+from unittest.mock import patch
 
-from odoo.addons.mcp_server_multiplataform.models.mcp_compat import ODOO_MAJOR
 from odoo.addons.mcp_server_multiplataform.tests.mcp_http_test_common import (
     CALL_URL,
     HEALTH_URL,
@@ -59,19 +59,53 @@ class TestMcpController(McpHttpTestCommon):
         self.assertEqual(body["error"]["code"], code)
         self.assertTrue(body["request_id"])
 
+    def audit_entry(self, request_id):
+        """Return the single audit entry of the request ``request_id``."""
+        entries = self.env[AUDIT_LOG].sudo().search([("request_id", "=", request_id)])
+        self.assertEqual(len(entries), 1, "every authenticated request writes one audit entry")
+        return entries
+
+    def post(self, data, key=None):
+        """POST the raw ``data`` with the bearer ``key``; return the response."""
+        token = self.key_http if key is None else key
+        headers = {**JSON_HEADERS, "Authorization": f"Bearer {token}"}
+        response = self.url_open(CALL_URL, data=data, headers=headers)
+        self.env.invalidate_all()
+        return response
+
     # Entry rules
 
     def test_health_is_public(self):
         status, body = self.get(HEALTH_URL)
         self.assertEqual(status, 200)
-        self.assertEqual(
-            body, {"status": "ok", "module": "mcp_server_multiplataform", "odoo_major": ODOO_MAJOR}
-        )
+        self.assertEqual(body, {"status": "ok", "module": "mcp_server_multiplataform"})
 
     def test_call_without_policy_is_forbidden(self):
         status, body = self.call({"operation": "capabilities"}, key=self.key_b)
         self.assertError(status, body, "no_policy")
         self.assertEqual(status, 403)
+
+    def test_call_without_policy_is_audited(self):
+        status, body = self.call({"operation": "capabilities"}, key=self.key_b)
+        entry = self.audit_entry(body["request_id"])
+        self.assertEqual(entry.user_id, self.user_b)
+        self.assertFalse(entry.success)
+        self.assertEqual(entry.error_code, "no_policy")
+        self.assertIn("no MCP policy", entry.error_message)
+        self.assertFalse(entry.operation)
+        self.assertFalse(entry.payload)
+        self.assertFalse(entry.result_summary)
+        self.assertFalse(entry.apikey_id)
+
+    def test_too_large_body_is_rejected_and_audited(self):
+        response = self.post("x" * (2 * 1024 * 1024))
+        self.assertEqual(response.status_code, 413)
+        self.assertError(413, response.json(), "payload_too_large")
+        entry = self.audit_entry(response.json()["request_id"])
+        self.assertEqual(entry.user_id, self.user_http)
+        self.assertEqual(entry.error_code, "payload_too_large")
+        self.assertFalse(entry.success)
+        self.assertFalse(entry.payload)
 
     def test_call_with_invalid_token_is_unauthorized(self):
         status, body = self.call({"operation": "capabilities"}, key="not-a-key")
@@ -79,10 +113,58 @@ class TestMcpController(McpHttpTestCommon):
 
     def test_call_with_a_non_object_body_is_a_bad_request(self):
         self.read_policy()
-        headers = {**JSON_HEADERS, "Authorization": f"Bearer {self.key_http}"}
-        response = self.url_open(CALL_URL, data=json.dumps([1, 2]), headers=headers)
+        response = self.post(json.dumps([1, 2]))
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["error"]["code"], "invalid_request")
+        self.assertError(400, response.json(), "invalid_request")
+        entry = self.audit_entry(response.json()["request_id"])
+        self.assertEqual(
+            (entry.user_id, entry.error_code, entry.success),
+            (
+                self.user_http,
+                "invalid_request",
+                False,
+            ),
+        )
+        self.assertFalse(entry.payload)
+
+    def test_call_with_a_body_that_is_not_json_is_a_bad_request(self):
+        self.read_policy()
+        response = self.post("not json")
+        self.assertEqual(response.status_code, 400)
+        self.assertError(400, response.json(), "invalid_request")
+
+    def test_wrong_parameter_types_are_bad_requests(self):
+        self.read_policy((PARTNER, "read"))
+        for payload in (
+            {"operation": "search_read", "model": PARTNER, "fields": "name"},
+            {"operation": "search_read", "model": PARTNER, "limit": "10"},
+            {"operation": "count", "model": PARTNER, "domain": [[1, 2]]},
+            {"operation": "count", "model": 5},
+            {"operation": ["count"]},
+        ):
+            with self.subTest(payload=payload):
+                status, body = self.call(payload)
+                self.assertEqual(status, 400)
+                self.assertError(status, body, "invalid_request")
+
+    def test_orm_value_error_is_an_invalid_request_without_its_detail(self):
+        self.read_policy((PARTNER, "read"))
+        status, body = self.call(
+            {
+                "operation": "read",
+                "model": PARTNER,
+                "ids": [self.partner_ids[0]],
+                "fields": ["no_such_field"],
+            }
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(
+            body["error"], {"code": "invalid_request", "message": "Invalid request parameters"}
+        )
+        self.assertNotIn("no_such_field", json.dumps(body))
+        entry = self.audit_entry(body["request_id"])
+        self.assertEqual(entry.error_code, "invalid_request")
+        self.assertIn("no_such_field", entry.error_message)
 
     def test_unknown_operation_is_a_bad_request(self):
         self.read_policy()
@@ -285,6 +367,46 @@ class TestMcpController(McpHttpTestCommon):
         status, body = self.call(payload)
         self.assertEqual(status, 400)
         self.assertError(status, body, "invalid_request")
+
+    def test_call_action_with_a_method_that_bypasses_the_checks_is_rejected(self):
+        self.write_policy((PARTNER, "action"))
+        for method in ("with_env", "search_read", "mapped", "load", "update"):
+            with self.subTest(method=method):
+                name = f"bypass_{method}"
+                self.env["mcp.action"].sudo().create(
+                    {
+                        "name": name,
+                        "model_id": self.partner_model.id,
+                        "method": method,
+                        "scope_id": self.scope_write.id,
+                    }
+                )
+                payload = {
+                    "operation": "call_action",
+                    "action": name,
+                    "ids": self.partner_ids[:1],
+                }
+                status, body = self.call(payload)
+                self.assertEqual(status, 400)
+                self.assertError(status, body, "invalid_request")
+
+    def test_unexpected_failure_hides_its_detail(self):
+        self.read_policy((PARTNER, "read"))
+        with patch.object(
+            type(self.env["mcp.executor"]),
+            "_run",
+            side_effect=ZeroDivisionError("division by 7"),
+        ):
+            status, body = self.call({"operation": "count", "model": PARTNER})
+        self.assertEqual(status, 500)
+        self.assertError(status, body, "unexpected_error")
+        text = json.dumps(body)
+        self.assertNotIn("division by 7", text)
+        self.assertNotIn("Traceback", text)
+        self.assertIn(body["request_id"], body["error"]["message"])
+        entry = self.audit_entry(body["request_id"])
+        self.assertEqual((entry.error_code, entry.success), ("unexpected_error", False))
+        self.assertIn("division by 7", entry.error_message)
 
     def test_call_action_unknown_is_not_found(self):
         self.write_policy((PARTNER, "action"))

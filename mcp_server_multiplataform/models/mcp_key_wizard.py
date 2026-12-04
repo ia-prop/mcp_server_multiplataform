@@ -50,9 +50,11 @@ class McpKeyWizard(models.TransientModel):
         key = self.env["res.users.apikeys"]._generate(
             API_KEY_SCOPE_FOR_MCP, self.name, self.expiration_date
         )
-        apikey = self.env["res.users.apikeys"].search(
-            [("user_id", "=", self.env.uid), ("name", "=", self.name)], order="id desc", limit=1
-        )
+        # The key is identified by its token: another key of the user may carry the same name.
+        key_id = self.env["mcp.key.policy"]._apikey_id_for_token(key, self.env.uid)
+        if not key_id:
+            raise UserError("The generated API key could not be identified.")
+        apikey = self.env["res.users.apikeys"].browse(key_id)
         policy = self.env["mcp.key.policy"].create(
             {"apikey_id": apikey.id, "scope_ids": [Command.set(self.scope_ids.ids)]}
         )

@@ -22,7 +22,13 @@ class McpPermission(models.Model):
     _inherit = ["mcp.constraint.mixin"]
 
     model_id = fields.Many2one("ir.model", required=True, ondelete="cascade", index=True)
-    model = fields.Char(related="model_id.model", store=True, readonly=True, index=True)
+    model = fields.Char(
+        related="model_id.model",
+        store=True,
+        readonly=True,
+        index=True,
+        string="Model (technical name)",
+    )
     operation = fields.Selection(OPERATIONS, required=True)
     action_id = fields.Many2one(
         "mcp.action",

@@ -32,6 +32,14 @@ class TestMcpAction(McpTestCommon):
         self.assertFalse(action.destructive)
         self.assertFalse(action.idempotent)
 
+    def test_registry_fields_have_distinct_labels(self):
+        # Odoo logs "Two fields (model, model_id) have the same label" on the related fields
+        for model_name in ("mcp.action", "mcp.permission"):
+            with self.subTest(model=model_name):
+                labels = [field.string for field in self.env[model_name]._fields.values()]
+                duplicates = {label for label in labels if labels.count(label) > 1}
+                self.assertEqual(duplicates, set())
+
     def test_action_name_must_be_a_lowercase_identifier(self):
         for name in ("Export", "export-all", "1export", "export all", "_export", ""):
             with self.subTest(name=name), self.assertRaises(ValidationError):

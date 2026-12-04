@@ -2,6 +2,7 @@
 """MCP key wizard: creates the Odoo API key and its policy in one step."""
 
 from datetime import datetime
+from unittest.mock import patch
 
 from odoo.addons.mcp_server_multiplataform.models.mcp_compat import API_KEY_SCOPE_FOR_MCP
 from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
@@ -64,6 +65,42 @@ class TestMcpKeyWizard(McpTestCommon):
         wizard.action_create()
         self.assertEqual((wizard.key, wizard.policy_id), (key, policy))
         self.assertEqual(self.key_count(), 1)
+
+    def test_raw_key_is_readable_by_its_creator_only(self):
+        wizard = self.wizards.create({"name": "My MCP key"})
+        wizard.action_create()
+        self.assertEqual(len(wizard.key), KEY_LENGTH)
+        # another MCP user and an MCP administrator both list nothing and read nothing
+        for other_user in (self.user_b, self.mcp_admin):
+            with self.subTest(user=other_user.login):
+                others = self.env["mcp.key.wizard"].with_user(other_user)
+                self.assertFalse(others.search_read([], ["key", "name"]))
+                self.assertFalse(others.search_count([]))
+                with self.assertRaises(AccessError):
+                    others.browse(wizard.id).read(["key", "name"])
+        # the creator opens the wizard again to copy the key
+        self.assertEqual(self.wizards.browse(wizard.id).key, wizard.key)
+
+    def test_wizard_binds_the_policy_to_the_key_matching_its_token(self):
+        # Two keys with the same name, as a concurrent request would leave: the policy must
+        # follow the key whose hash verifies the token, not the newest key with that name.
+        apikeys = self.env["res.users.apikeys"]
+        generate = type(apikeys)._generate
+
+        def generate_twice(keys, scope, name, expiration_date):
+            key = generate(keys, scope, name, expiration_date)
+            generate(keys, scope, name, expiration_date)
+            return key
+
+        with patch.object(type(apikeys), "_generate", generate_twice):
+            wizard = self.wizards.create({"name": "My MCP key"})
+            wizard.action_create()
+
+        keys = self.apikeys.search([("user_id", "=", self.user_a.id)]).sorted("id")
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(wizard.policy_id.apikey_id, keys[0], "the key of the shown token")
+        policies = self.env["mcp.key.policy"]
+        self.assertEqual(policies.find_for_token(wizard.key, self.user_a.id), wizard.policy_id)
 
     def test_wizard_requires_at_least_one_scope(self):
         wizard = self.wizards.create({"name": "No scope", "scope_ids": [Command.clear()]})
