@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.ty/
+.coverage
+coverage.xml
+htmlcov/
+
+# Local tooling state
+.atl/
+.DS_Store
+
+# Editors
+.idea/
+.vscode/
+*.swp

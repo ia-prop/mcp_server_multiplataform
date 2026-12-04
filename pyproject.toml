@@ -1,0 +1,78 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "odoo-mcp-multiplat"
+version = "0.1.0"
+description = "MCP server for Odoo: operate every installed module and the invoice lifecycle from any AI client"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "vicbas.com" }]
+keywords = ["mcp", "odoo", "erp", "model-context-protocol", "ai", "invoicing"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.urls]
+Homepage = "https://vicbas.com"
+Repository = "https://github.com/vicbas/mcp_server_multiplataform"
+
+[project.scripts]
+odoo-mcp-multiplat = "odoo_mcp_multiplat.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.15",
+    "ty>=0.0.18",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.15",
+    "ty>=0.0.18",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/odoo_mcp_multiplat"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.coverage.run]
+source = ["odoo_mcp_multiplat"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "B", "UP"]
+ignore = ["E501"]
+
+# Odoo manifests are, by Odoo convention, a bare dict literal at module level.
+[tool.ruff.lint.per-file-ignores]
+"**/__manifest__.py" = ["B018"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.ty.src]
+include = ["src/", "tests/"]
+
+[tool.ty.environment]
+python-version = "3.10"
