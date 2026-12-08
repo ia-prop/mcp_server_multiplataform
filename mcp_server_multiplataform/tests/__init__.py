@@ -6,6 +6,8 @@ from . import (
     test_mcp_executor,
     test_mcp_key_policy,
     test_mcp_key_wizard,
+    test_mcp_module_description,
+    test_mcp_module_inspect,
     test_mcp_permission,
     test_mcp_scope,
     test_mcp_security,
