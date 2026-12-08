@@ -3,11 +3,13 @@
 
 import json
 import logging
+import re
 import time
 import uuid
 
 from odoo.addons.mcp_server_multiplataform.models.mcp_exceptions import McpError
 from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tools import html2plaintext
 
 from odoo import api, models
 
@@ -41,7 +43,36 @@ OPERATION_SCOPES = {
     "write": "write",
     "unlink": "write",
     "call_action": None,
+    "modules_list": "read",
+    "module_describe": "read",
+    "capability_find": "read",
+    "description_draft": "admin",
+    "register_actions_from_description": "admin",
 }
+# Operations on the installed modules and their descriptions: the scope of the key is the
+# only gate, there is no model and no permission line. The three that take a ``module``
+# audit it in place of a model.
+MODULE_OPERATIONS = frozenset(
+    {
+        "modules_list",
+        "module_describe",
+        "capability_find",
+        "description_draft",
+        "register_actions_from_description",
+    }
+)
+# ``mcp.action.source`` of an action registered from a description; its registry name is
+# ``<module>_<action>`` so that two modules cannot collide.
+REGISTERED_SOURCE = "module"
+DEFAULT_MATCHES = 10
+MAX_MATCHED = 5
+MAX_INDEX_TEXT = 1000
+# Searchable tokens of a capability query: lowercase runs of 3 or more alphanumeric characters.
+TOKEN_PATTERN = re.compile(r"[^\W_]{3,}")
+# Weight of a text of the capability index: a token found in it scores that much.
+WEIGHT_TEXT = 1  # summaries, purposes, descriptions, examples
+WEIGHT_NAME = 2  # tags, model names and their descriptions
+WEIGHT_ACTION = 3  # action names and titles
 # Operation -> permission operation checked on the key; ``call_action`` checks the
 # permission of the action.
 OPERATION_PERMISSIONS = {
@@ -101,6 +132,11 @@ def _is_str(value):
     return isinstance(value, str)
 
 
+def _is_bool(value):
+    """Return whether ``value`` is a plain boolean."""
+    return isinstance(value, bool)
+
+
 def _is_str_list(value):
     """Return whether ``value`` is a list of strings."""
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
@@ -128,6 +164,9 @@ PARAMETER_TYPES = (
     ("offset", _is_uint, "a positive integer"),
     ("kwargs", dict, "an object of keyword arguments"),
     ("values", dict, "an object of field values"),
+    ("module", _is_str, "a module name"),
+    ("query", _is_str, "a string"),
+    ("overwrite", _is_bool, "a boolean"),
 )
 
 
@@ -147,6 +186,52 @@ def _record_ids(value):
     if not isinstance(ids, list) or any(_int_or_none(record_id) is None for record_id in ids):
         raise McpError("invalid_request", "ids must be a list of record ids.", 400)
     return ids
+
+
+def capability_tokens(query):
+    """Return the searchable tokens of ``query`` (see ``TOKEN_PATTERN``)."""
+    return TOKEN_PATTERN.findall((query or "").lower())
+
+
+def capability_score(texts, tokens):
+    """Return ``(score, matched_texts)`` of one module for the ``tokens`` of a query.
+
+    ``texts`` lists ``(text, weight)`` pairs. Every token scores once, with the weight of
+    its best text; the matched texts (those holding a token) are ordered by weight, then
+    by position, up to ``MAX_MATCHED`` and without duplicates.
+    """
+    lowered = [(text.lower(), weight) for text, weight in texts]
+    score = sum(
+        max((weight for text, weight in lowered if token in text), default=0)
+        for token in set(tokens)
+    )
+    hits = [
+        (original, weight)
+        for (text, weight), (original, _) in zip(lowered, texts, strict=True)
+        if any(token in text for token in tokens)
+    ]
+    hits.sort(key=lambda hit: -hit[1])  # stable: equal weights keep their order
+    return score, list(dict.fromkeys(original for original, _ in hits))[:MAX_MATCHED]
+
+
+def description_texts(description):
+    """Return the ``(text, weight)`` pairs of a curated or own ``description``."""
+    texts = [(description.get("summary"), WEIGHT_TEXT)]
+    texts += [(tag, WEIGHT_NAME) for tag in description.get("tags") or []]
+    texts += [
+        (obj.get("purpose"), WEIGHT_TEXT) for obj in description.get("business_objects") or []
+    ]
+    for action in description.get("actions") or []:
+        texts += [
+            (action.get("name"), WEIGHT_ACTION),
+            (action.get("title"), WEIGHT_ACTION),
+            (action.get("description"), WEIGHT_TEXT),
+        ]
+    texts += [
+        (report.get("description"), WEIGHT_TEXT) for report in description.get("reports") or []
+    ]
+    texts += [(example.get("ask"), WEIGHT_TEXT) for example in description.get("examples") or []]
+    return [(text, weight) for text, weight in texts if isinstance(text, str) and text]
 
 
 class McpExecutor(models.AbstractModel):
@@ -207,25 +292,31 @@ class McpExecutor(models.AbstractModel):
             info["model"] = action.model
             scope_code = action.scope_id.code
         else:
-            info["model"] = payload.get("model")
+            # A module operation audits the module it works on in place of a model.
+            info["model"] = payload.get("module" if operation in MODULE_OPERATIONS else "model")
             scope_code = OPERATION_SCOPES[operation]
         self._check_scope(policy, scope_code)
         if operation == "capabilities":
             return self._capabilities(policy)
-        model_name = info["model"]
-        if not isinstance(model_name, str) or model_name not in self.env:
-            raise McpError("not_found", f"Unknown model {model_name!r}.", 404)
-        self._check_permission(
-            policy, model_name, OPERATION_PERMISSIONS[operation], info["action_name"]
-        )
         # Every operation runs as the user of the key, never with the rights of the request.
-        model = self.env(user=policy.user_id.id, su=False)[model_name]
+        env = self.env(user=policy.user_id.id, su=False)
+        if operation in MODULE_OPERATIONS:
+            # Structural metadata and configuration: no model, no permission line.
+            target = env
+        else:
+            model_name = info["model"]
+            if not isinstance(model_name, str) or model_name not in self.env:
+                raise McpError("not_found", f"Unknown model {model_name!r}.", 404)
+            self._check_permission(
+                policy, model_name, OPERATION_PERMISSIONS[operation], info["action_name"]
+            )
+            target = env[model_name]
         try:
             # A savepoint keeps the cursor usable for the audit entry after a database error.
             with self.env.cr.savepoint():
                 if operation == "call_action":
-                    return self._call_action(model, action, payload, info)
-                return getattr(self, f"_{operation}")(model, payload, info)
+                    return self._call_action(target, action, payload, info)
+                return getattr(self, f"_{operation}")(target, payload, info)
         except McpError:
             raise
         except AccessError as exc:
@@ -422,6 +513,215 @@ class McpExecutor(models.AbstractModel):
         records = model.browse(ids).exists()
         result = getattr(records, method_name)(**kwargs)
         return {"result": self._jsonable(result), "ids": records.ids}
+
+    # Modules and their descriptions
+
+    def _installed_module(self, module_name):
+        """Return the installed module ``module_name`` or raise ``not_found`` (404)."""
+        module = (
+            self.env["ir.module.module"].sudo().search([("name", "=", module_name)], limit=1)
+            if isinstance(module_name, str) and module_name
+            else self.env["ir.module.module"].sudo().browse()
+        )
+        if not module:
+            raise McpError("not_found", f"Unknown module {module_name!r}.", 404)
+        if module.state != "installed":
+            raise McpError(
+                "not_found",
+                f"Module {module_name!r} is not installed (state: {module.state}).",
+                404,
+            )
+        return module
+
+    def _description_reader(self):
+        """Return the description reader with ``sudo()``: it only reads structural metadata.
+
+        Without it ``for_module`` fails for a plain user, because it searches
+        ``ir.module.module``, that Odoo reserves to system users.
+        """
+        return self.env["mcp.module.description"].sudo()
+
+    def _file_description(self, module_name):
+        """Return the curated or own description of ``module_name``, or None without a file.
+
+        Unlike ``for_module`` this never runs the automatic discovery, so it is cheap enough
+        to be called for every installed module.
+        """
+        reader = self._description_reader()
+        if reader._curated_path(module_name) or reader._own_path(module_name):
+            return reader.for_module(module_name)
+        return None
+
+    def _registered_actions(self, module_name):
+        """Return the names of the actions registered from the description of ``module_name``."""
+        actions = (
+            self.env["mcp.action"]
+            .sudo()
+            .with_context(active_test=False)
+            .search([("source", "=", REGISTERED_SOURCE)])
+        )
+        return sorted(
+            action.name for action in actions if action.name.startswith(f"{module_name}_")
+        )
+
+    def _modules_list(self, env, payload, info):
+        """List the installed modules with the source of their description and its size."""
+        query = (payload.get("query") or "").strip().lower()
+        modules = []
+        records = env["ir.module.module"].sudo().search([("state", "=", "installed")], order="name")
+        for record in records:
+            if query and query not in f"{record.name} {record.shortdesc or ''}".lower():
+                continue
+            found = self._file_description(record.name)
+            description = found["description"] if found else {}
+            modules.append(
+                {
+                    "name": record.name,
+                    "shortdesc": record.shortdesc,
+                    "state": record.state,
+                    "description_source": found["source"] if found else "auto",
+                    # the counts come from a file; discovery is never run here
+                    "models": len(description.get("business_objects") or []),
+                    "actions": len(description.get("actions") or []),
+                }
+            )
+        return {"modules": modules}
+
+    def _module_describe(self, env, payload, info):
+        """Return the description of an installed module and the actions registered from it."""
+        module = self._installed_module(payload.get("module"))
+        result = self._description_reader().for_module(module.name)
+        result["registered_actions"] = self._registered_actions(module.name)
+        return result
+
+    def _capability_index(self):
+        """Return ``(module, source, summary, texts)`` for every installed module.
+
+        ``texts`` lists ``(text, weight)`` pairs: for every module its short description,
+        the plain text of its manifest description and the names and descriptions of its
+        models (registry data only); for a module with a curated or own file also the
+        texts of that description (``description_texts``).
+        """
+        models = {}
+        for model in self.env["ir.model"].sudo().search([]):
+            for module_name in (model.modules or "").split(","):
+                models.setdefault(module_name.strip(), []).extend(
+                    [(model.model, WEIGHT_NAME), (model.name, WEIGHT_NAME)]
+                )
+        index = []
+        records = (
+            self.env["ir.module.module"].sudo().search([("state", "=", "installed")], order="name")
+        )
+        for record in records:
+            texts = [
+                (record.shortdesc or "", WEIGHT_TEXT),
+                (html2plaintext(record.description or "").strip()[:MAX_INDEX_TEXT], WEIGHT_TEXT),
+                *models.get(record.name, []),
+            ]
+            found = self._file_description(record.name)
+            summary = record.shortdesc or record.name
+            if found:
+                summary = found["description"].get("summary") or summary
+                texts += description_texts(found["description"])
+            index.append((record.name, found["source"] if found else "auto", summary, texts))
+        return index
+
+    def _capability_find(self, env, payload, info):
+        """Return the installed modules matching ``query``, best first (``capability_score``)."""
+        tokens = capability_tokens(payload.get("query"))
+        if not tokens:
+            raise McpError(
+                "invalid_request", "query must hold at least 3 alphanumeric characters.", 400
+            )
+        _, max_limit = self._limits()
+        limit = _int_or_none(payload.get("limit"))
+        if limit is None or limit < 1:
+            limit = DEFAULT_MATCHES
+        limit = min(limit, max_limit)
+        matches = []
+        for module_name, source, summary, texts in self._capability_index():
+            score, matched = capability_score(texts, tokens)
+            if score:
+                matches.append(
+                    {
+                        "module": module_name,
+                        "score": score,
+                        "summary": summary,
+                        "source": source,
+                        "matched": matched,
+                    }
+                )
+        matches.sort(key=lambda match: (-match["score"], match["module"]))
+        return {"matches": matches[:limit]}
+
+    def _description_draft(self, env, payload, info):
+        """Return the automatic description of an installed module as a draft to review and save."""
+        module = self._installed_module(payload.get("module"))
+        return {
+            "module": module.name,
+            "draft": self.env["ir.module.module"]._mcp_auto_description(module.name),
+            "hint": (
+                "Save it as static/description/mcp.json inside the module, review it, and "
+                "validate it with odoo-mcp-multiplat validate-description."
+            ),
+        }
+
+    def _register_actions_from_description(self, env, payload, info):
+        """Register the actions of the description of a module into ``mcp.action`` (upsert).
+
+        The registry name is ``<module>_<action>``. A missing action is created; an
+        existing one is updated with ``overwrite`` or skipped. An action whose model is not
+        registered is reported under ``invalid`` and never created.
+        """
+        module = self._installed_module(payload.get("module"))
+        found = self._description_reader().for_module(module.name)
+        if found["source"] == "none" or found["errors"]:
+            raise McpError(
+                "invalid_request",
+                f"The description of module {module.name!r} has errors.",
+                400,
+                details={"errors": found["errors"]},
+            )
+        overwrite = payload.get("overwrite") is True
+        actions = env["mcp.action"].with_context(active_test=False)
+        ir_model = self.env["ir.model"].sudo()
+        write_scope = self.env.ref("mcp_server_multiplataform.mcp_scope_write")
+        result = {"created": [], "updated": [], "skipped": [], "invalid": []}
+        for action in found["description"].get("actions") or []:
+            model_name = action.get("model")
+            model = (
+                ir_model.search([("model", "=", model_name)], limit=1)
+                if isinstance(model_name, str) and model_name
+                else ir_model.browse()
+            )
+            name = f"{module.name}_{action.get('name')}"
+            if not model:
+                result["invalid"].append(
+                    {"name": name, "reason": f"model {model_name!r} is not a registered model"}
+                )
+                continue
+            values = {
+                "description": (
+                    f"[{module.name}] {action.get('description') or action.get('title') or action['name']}"
+                ),
+                "model_id": model.id,
+                "method": action["method"],
+                "confirmation_required": bool(action.get("confirmation_required")),
+                "destructive": bool(action.get("destructive")),
+                "idempotent": bool(action.get("idempotent")),
+                "scope_id": write_scope.id,
+                "source": REGISTERED_SOURCE,
+            }
+            existing = actions.search([("name", "=", name)], limit=1)
+            if not existing:
+                actions.create({"name": name, **values})
+                result["created"].append(name)
+            elif overwrite:
+                existing.write(values)
+                result["updated"].append(name)
+            else:
+                result["skipped"].append(name)
+        return result
 
     # Audit
 

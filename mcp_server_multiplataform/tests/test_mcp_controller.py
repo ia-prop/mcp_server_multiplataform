@@ -453,3 +453,280 @@ class TestMcpController(McpHttpTestCommon):
         self.assertEqual(ko.error_code, "invalid_request")
         self.assertTrue(ko.error_message)
         self.assertFalse(ko.result_summary)
+
+
+MODULE = "mcp_server_multiplataform"
+REGISTERED = f"{MODULE}_action_create"  # the wizard button, named <module>_<action>
+
+
+@tagged("post_install", "-at_install")
+class TestMcpModuleOperations(McpHttpTestCommon):
+    """Module operations: structural metadata (``read``) and registration (``admin``).
+
+    None of them needs a permission line: the scope of the key is the only gate, plus the
+    Odoo rights of the key's user when the operation writes (``register_actions_from_description``).
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.key_admin = self.generate_key(self.mcp_admin)
+
+    def assertError(self, status, body, code):  # noqa: N802
+        """Assert that ``(status, body)`` is the failure envelope of ``code``."""
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"]["code"], code)
+        self.assertTrue(body["request_id"])
+
+    def audit_entry(self, request_id):
+        """Return the single audit entry of the request ``request_id``."""
+        entries = self.env[AUDIT_LOG].sudo().search([("request_id", "=", request_id)])
+        self.assertEqual(len(entries), 1, "every authenticated request writes one audit entry")
+        return entries
+
+    def read_policy(self):
+        """Give ``user_http`` the read scope alone (no permission line); return the policy."""
+        return self.mcp_key_policy(self.user_http, [self.scope_read])
+
+    def write_policy(self):
+        """Give ``user_http`` the read and write scopes (no permission line): never ``admin``."""
+        return self.mcp_key_policy(self.user_http, [self.scope_read, self.scope_write])
+
+    def admin_key(self):
+        """Give the MCP administrator the ``admin`` scope alone and return his raw key."""
+        self.mcp_key_policy(self.mcp_admin, [self.scope_admin])
+        return self.key_admin
+
+    def module_names(self, body):
+        return [module["name"] for module in body["result"]["modules"]]
+
+    # modules_list
+
+    def test_modules_list_requires_the_read_scope(self):
+        self.mcp_key_policy(self.user_http, [self.scope_billing])
+        status, body = self.call({"operation": "modules_list"})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+
+    def test_modules_list_describes_the_installed_modules(self):
+        self.read_policy()  # read scope and not one permission line
+        status, body = self.call({"operation": "modules_list"})
+        self.assertEqual(status, 200, body)
+        modules = body["result"]["modules"]
+        names = [module["name"] for module in modules]
+        self.assertEqual(names, sorted(names))
+        self.assertEqual(
+            set(names),
+            set(
+                self.env["ir.module.module"]
+                .sudo()
+                .search([("state", "=", "installed")])
+                .mapped("name")
+            ),
+        )
+        own = next(module for module in modules if module["name"] == MODULE)
+        self.assertEqual(
+            own,
+            {
+                "name": MODULE,
+                "shortdesc": "MCP Server Multiplataform",
+                "state": "installed",
+                "description_source": "auto",  # no file of its own: automatic discovery
+                "models": 0,  # counts come from curated or own files only
+                "actions": 0,
+            },
+        )
+        self.assertNotIn("account", names)  # curated here, but not installed in this database
+        # the query is a case-insensitive substring of the name or the short description
+        status, body = self.call({"operation": "modules_list", "query": "MCP"})
+        narrowed = self.module_names(body)
+        self.assertEqual(status, 200, body)
+        self.assertIn(MODULE, narrowed)
+        self.assertLess(len(narrowed), len(names))
+
+    # module_describe
+
+    def test_module_describe(self):
+        self.read_policy()
+        status, body = self.call({"operation": "module_describe", "module": "base"})
+        self.assertEqual(status, 200, body)
+        result = body["result"]
+        self.assertEqual(result["module"], "base")
+        self.assertEqual(result["source"], "auto")
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["registered_actions"], [])
+        objects = [obj["model"] for obj in result["description"]["business_objects"]]
+        self.assertIn("ir.module.module", objects)
+
+    def test_module_describe_unknown_or_not_installed_module_is_not_found(self):
+        self.read_policy()
+        for module in ("account", "no_such_module"):
+            with self.subTest(module=module):
+                status, body = self.call({"operation": "module_describe", "module": module})
+                self.assertEqual(status, 404)
+                self.assertError(status, body, "not_found")
+
+    def test_module_describe_requires_the_read_scope(self):
+        self.mcp_key_policy(self.user_http, [self.scope_write])
+        status, body = self.call({"operation": "module_describe", "module": "base"})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+
+    # capability_find
+
+    def test_capability_find_ranks_the_modules(self):
+        self.read_policy()
+        status, body = self.call({"operation": "capability_find", "query": "api key"})
+        self.assertEqual(status, 200, body)
+        matches = body["result"]["matches"]
+        self.assertTrue(matches)
+        self.assertEqual(
+            [(match["score"], match["module"]) for match in matches],
+            sorted(
+                ((match["score"], match["module"]) for match in matches),
+                key=lambda m: (-m[0], m[1]),
+            ),
+        )
+        # our own models (MCP Key Policy, MCP Key Wizard...) mention keys
+        own = next(match for match in matches if match["module"] == MODULE)
+        self.assertGreaterEqual(own["score"], 2)  # "key" in a model name or description
+        self.assertEqual(own["source"], "auto")
+        self.assertEqual(own["summary"], "MCP Server Multiplataform")
+        self.assertTrue(1 <= len(own["matched"]) <= 5)
+        self.assertTrue(all("key" in text.lower() for text in own["matched"]))
+        self.assertEqual(set(own), {"module", "score", "summary", "source", "matched"})
+        status, body = self.call({"operation": "capability_find", "query": "api key", "limit": 1})
+        self.assertEqual(len(body["result"]["matches"]), 1)
+
+    def test_capability_find_with_no_searchable_token_is_a_bad_request(self):
+        self.read_policy()
+        for query in ("", "   ", "ab !!"):
+            with self.subTest(query=query):
+                status, body = self.call({"operation": "capability_find", "query": query})
+                self.assertEqual(status, 400)
+                self.assertError(status, body, "invalid_request")
+
+    def test_capability_find_requires_the_read_scope(self):
+        self.mcp_key_policy(self.user_http, [self.scope_admin])
+        status, body = self.call({"operation": "capability_find", "query": "api key"})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+
+    # description_draft
+
+    def test_description_draft_requires_the_admin_scope(self):
+        self.write_policy()  # read and write are not enough
+        status, body = self.call({"operation": "description_draft", "module": "base"})
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+        self.assertIn("'admin'", body["error"]["message"])
+
+    def test_description_draft(self):
+        self.mcp_key_policy(self.user_http, [self.scope_admin])
+        status, body = self.call({"operation": "description_draft", "module": "base"})
+        self.assertEqual(status, 200, body)
+        result = body["result"]
+        self.assertEqual(result["module"], "base")
+        self.assertEqual(result["draft"]["module"], "base")
+        self.assertEqual(result["draft"]["schema_version"], 1)
+        self.assertIn("static/description/mcp.json", result["hint"])
+        self.assertIn("odoo-mcp-multiplat validate-description", result["hint"])
+        status, body = self.call({"operation": "description_draft", "module": "account"})
+        self.assertEqual(status, 404)
+        self.assertError(status, body, "not_found")
+
+    # register_actions_from_description
+
+    def test_register_actions_from_description(self):
+        key = self.admin_key()
+        payload = {"operation": "register_actions_from_description", "module": MODULE}
+        status, body = self.call(payload, key=key)
+        self.assertEqual(status, 200, body)
+        result = body["result"]
+        # every action of the automatic description, under the registry name <module>_<action>
+        draft = self.env["ir.module.module"]._mcp_auto_description(MODULE)
+        expected = [f"{MODULE}_{action['name']}" for action in draft["actions"]]
+        self.assertIn(REGISTERED, expected)  # the wizard button is one of them
+        self.assertEqual(result["created"], expected)
+        self.assertEqual((result["updated"], result["skipped"], result["invalid"]), ([], [], []))
+        action = self.env["mcp.action"].sudo().search([("name", "=", REGISTERED)])
+        self.assertEqual(action.source, "module")
+        self.assertEqual((action.model, action.method), ("mcp.key.wizard", "action_create"))
+        self.assertEqual(action.scope_id, self.scope_write)
+        self.assertEqual(
+            action.description,
+            f"[{MODULE}] Button 'Generate Key' on the mcp.key.wizard form; calls action_create",
+        )
+        self.assertEqual(
+            (action.confirmation_required, action.destructive, action.idempotent),
+            (False, False, False),
+        )
+        # the description now tells which of its actions are registered
+        self.read_policy()
+        status, body = self.call({"operation": "module_describe", "module": MODULE})
+        self.assertEqual(body["result"]["registered_actions"], sorted(expected))
+        # a second call skips the existing actions, overwrite updates them
+        status, body = self.call(payload, key=key)
+        self.assertEqual(
+            body["result"],
+            {"created": [], "updated": [], "skipped": expected, "invalid": []},
+        )
+        action.description = "edited by hand"
+        status, body = self.call({**payload, "overwrite": True}, key=key)
+        self.assertEqual(
+            body["result"], {"created": [], "updated": expected, "skipped": [], "invalid": []}
+        )
+        self.assertIn("Button 'Generate Key'", action.description)
+        self.assertEqual(len(self.env["mcp.action"].sudo().search([("name", "=", REGISTERED)])), 1)
+
+    def test_register_actions_from_description_requires_the_admin_scope(self):
+        self.write_policy()
+        payload = {"operation": "register_actions_from_description", "module": MODULE}
+        status, body = self.call(payload)
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "scope_required")
+        self.assertFalse(self.env["mcp.action"].sudo().search([("name", "=", REGISTERED)]))
+
+    def test_register_actions_from_description_runs_as_the_user_of_the_key(self):
+        # The scope alone does not grant the Odoo rights: a plain MCP user may not create
+        # actions, so the registry is refused by the access rules of that user.
+        self.mcp_key_policy(self.user_http, [self.scope_admin])
+        payload = {"operation": "register_actions_from_description", "module": MODULE}
+        status, body = self.call(payload)
+        self.assertEqual(status, 403)
+        self.assertError(status, body, "access_error")
+        self.assertFalse(self.env["mcp.action"].sudo().search([("name", "=", REGISTERED)]))
+
+    def test_register_actions_from_description_not_installed_module_is_not_found(self):
+        key = self.admin_key()
+        payload = {"operation": "register_actions_from_description", "module": "account"}
+        status, body = self.call(payload, key=key)
+        self.assertEqual(status, 404)
+        self.assertError(status, body, "not_found")
+
+    # Audit
+
+    def test_module_operations_are_audited_with_their_module(self):
+        self.read_policy()
+        status_ok, body_ok = self.call({"operation": "module_describe", "module": "base"})
+        status_ko, body_ko = self.call(
+            {"operation": "capability_find", "query": "invoicing", "token": "hidden"}
+        )
+        self.assertEqual((status_ok, status_ko), (200, 200))
+        ok = self.audit_entry(body_ok["request_id"])
+        self.assertEqual((ok.operation, ok.model, ok.success), ("module_describe", "base", True))
+        self.assertEqual(ok.user_id, self.user_http)
+        self.assertEqual(ok.payload, {"operation": "module_describe", "module": "base"})
+        self.assertIn("business_objects", ok.result_summary)
+        self.assertFalse(ok.error_code)
+        found = self.audit_entry(body_ko["request_id"])
+        self.assertEqual((found.operation, found.model), ("capability_find", False))
+        self.assertNotIn("token", found.payload)
+        status_ko, body_ko = self.call(
+            {"operation": "description_draft", "module": "no_such_module"}, key=self.admin_key()
+        )
+        self.assertEqual(status_ko, 404)
+        ko = self.audit_entry(body_ko["request_id"])
+        self.assertEqual(
+            (ko.operation, ko.model, ko.success, ko.error_code),
+            ("description_draft", "no_such_module", False, "not_found"),
+        )

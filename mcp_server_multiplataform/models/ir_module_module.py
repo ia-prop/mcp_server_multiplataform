@@ -86,7 +86,7 @@ class IrModuleModule(models.Model):
             "depends": [],
             "business_objects": objects,
             "workflows": [],
-            "actions": self._mcp_actions(model_names),
+            "actions": self._mcp_actions(model_names, module_name),
             "reports": self._mcp_reports(module_name, model_names),
             "integrations": [],
             "permissions": self._mcp_permissions(module_name),
@@ -146,8 +146,13 @@ class IrModuleModule(models.Model):
         ]
 
     @api.model
-    def _mcp_actions(self, model_names):
-        """Return the ``type="object"`` buttons of the form views of ``model_names``."""
+    def _mcp_actions(self, model_names, module_name):
+        """Return the ``type="object"`` buttons of the form views of ``model_names``.
+
+        Only views owned by ``module_name`` (first part of their xml id) count: a
+        button added by another module belongs to that module. Views without an
+        xml id (database-only) belong to no module.
+        """
         actions = {}
         views = (
             self.env["ir.ui.view"]
@@ -155,6 +160,8 @@ class IrModuleModule(models.Model):
             .search([("type", "=", "form"), ("model", "in", model_names)])
         )
         for view in views:
+            if (xml_id_of(view) or "").partition(".")[0] != module_name:
+                continue
             root = self._mcp_view_root(view)
             if root is None:
                 continue

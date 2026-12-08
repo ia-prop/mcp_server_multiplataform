@@ -49,9 +49,10 @@ Known limits, stated plainly:
 5. **Register actions** (*MCP › Actions*, administrators): name and method (lowercase
    identifiers such as `archive_partner` / `action_archive`), model, the scope the key
    needs, and the flags `confirmation_required`, `destructive` and `idempotent`, reported
-   by `capabilities`. `source` tells manual entries from generated ones. Nothing creates
-   actions automatically today; manual registration is the current way, populating them
-   from the `static/description/mcp.json` files is planned (task T6).
+   by `capabilities`. `source` tells manual entries from generated ones. Actions can
+   also be registered from a module description with the `admin`-scope operation
+   `register_actions_from_description` (see *Module descriptions at runtime*): they are
+   named `<module>_<action>` and get the `write` scope.
 
 Duplicate scope codes, action names, a second policy on one key or an identical permission
 line raise a readable `ValidationError` from `mcp.constraint.mixin` (`mcp_abstract.py`);
@@ -70,7 +71,7 @@ are visible to their creator only, because they hold the raw key.
 on the announced `Content-Length` or on the body itself; a larger one answers
 `payload_too_large` (413). A body that is not a JSON object answers `invalid_request`
 (400). Every answer is JSON and carries the `request_id` of the audit entry; `details` is
-optional and today only `confirmation_required` sends it.
+optional and today `confirmation_required` and a refused registration send it.
 
 ```json
 {"ok": true, "result": ..., "request_id": "..."}
@@ -81,7 +82,9 @@ optional and today only `confirmation_required` sends it.
 
 `mcp_executor.py` checks, in this order: the operation name, the parameter types, the
 existence of the action (`call_action`), the scope, the existence of the model, the
-permission line, then runs the operation inside a savepoint.
+permission line, then runs the operation inside a savepoint. The module operations of
+the second half of the table have no model and no permission line: after the scope they
+look the module up (`not_found` when it is unknown or not installed) and run.
 
 | Operation | Scope | Permission line | Parameters (defaults) | Result |
 | --- | --- | --- | --- | --- |
@@ -93,6 +96,15 @@ permission line, then runs the operation inside a savepoint.
 | `write` | `write` | `write` | `model`, `ids`, `values` | `updated` |
 | `unlink` | `write` | `unlink` | `model`, `ids` | `deleted` |
 | `call_action` | the action's | `action` on the action's model | `action`, `ids` (`[]`), `kwargs` (`{}`), `confirmed` | `result`, `ids` |
+| `modules_list` | `read` | none | `query` (optional) | `modules`: `name`, `shortdesc`, `state`, `description_source`, `models`, `actions` |
+| `module_describe` | `read` | none | `module` | `module`, `source`, `description`, `errors`, `registered_actions` |
+| `capability_find` | `read` | none | `query`, `limit` (10, capped at `max_limit`) | `matches`: `module`, `score`, `summary`, `source`, `matched` |
+| `description_draft` | `admin` | none | `module` | `module`, `draft`, `hint` |
+| `register_actions_from_description` | `admin` | none | `module`, `overwrite` (`false`) | `created`, `updated`, `skipped`, `invalid` (`name`, `reason`) |
+
+- `module` must name an installed module of `ir.module.module`, otherwise `not_found`
+  (404); `query`, `module` (a string), `overwrite` (a boolean) and `limit` (a non-negative
+  integer) have their types checked like the other parameters.
 
 - `model` must name a model of the registry, otherwise `not_found` (404). `read` reports
   in `missing` the `ids` that do not exist; `write` and `unlink` refuse the whole call with
@@ -121,11 +133,11 @@ permission line, then runs the operation inside a savepoint.
 | Code | HTTP | Answered when |
 | --- | --- | --- |
 | `payload_too_large` | 413 | the body exceeds 1 MiB (`controllers/main.py`) |
-| `invalid_request` | 400 | the body is not a JSON object; unknown `operation`; a parameter has the wrong type (`model`, `action`, `order`: strings; `fields`: list of strings; `domain`: list; `ids`: list of integers; `limit`, `offset`: non-negative integers; `kwargs`, `values`: objects); `values` or `kwargs` is not an object; negative `offset`; a denied action method; or the ORM raised a `ValueError` (bad domain, unknown field), in which case the client only gets `Invalid request parameters` |
+| `invalid_request` | 400 | the body is not a JSON object; unknown `operation`; a parameter has the wrong type (`model`, `action`, `module`, `query`, `order`: strings; `fields`: list of strings; `domain`: list; `ids`: list of integers; `limit`, `offset`: non-negative integers; `overwrite`: boolean; `kwargs`, `values`: objects); `values` or `kwargs` is not an object; negative `offset`; a denied action method; a `capability_find` `query` without a run of 3 alphanumeric characters; a description with errors on `register_actions_from_description` (`details.errors` lists them); or the ORM raised a `ValueError` (bad domain, unknown field), in which case the client only gets `Invalid request parameters` |
 | `no_policy` | 403 | the key has no active policy |
 | `scope_required` | 403 | the key has no scope at all (`capabilities`) or lacks the scope of the operation or of the action |
 | `permission_denied` | 403 | no permission line grants the operation on the model |
-| `not_found` | 404 | unknown model; unknown or archived action; a record of `ids` is missing on `write` or `unlink` |
+| `not_found` | 404 | unknown model; unknown or archived action; a record of `ids` is missing on `write` or `unlink`; unknown or not installed `module` |
 | `confirmation_required` | 409 | the action needs `confirmed` and the client did not send it |
 | `access_error` | 403 | Odoo raised `AccessError` while running the operation |
 | `validation_error` | 400 | Odoo raised `ValidationError` or `UserError`; the message is meant for the user and is passed on |
@@ -183,6 +195,71 @@ curl -s -X POST $BASE/mcp_multiplat/call "${H[@]}" \
 # {"ok": true, "result": {"result": null, "ids": [7]}, "request_id": "3f2c..."}
 ```
 
+## Module descriptions at runtime
+
+Every installed module can be described to the key's client (`mcp_module_description.py`,
+`ir_module_module.py`). `module_describe` returns the description in force with its
+`source`:
+
+1. `curated`: a file shipped inside this module, `data/module_descriptions/<name>.mcp.json`
+   (the standard modules; nobody edits Odoo's own code).
+2. `own`: the module's own `static/description/mcp.json` (custom modules).
+3. `auto`: no file, so the description is built from the registry: the models the module
+   defines or extends (name, purpose, identifiers, up to 12 key fields, states), the
+   `type="object"` buttons of their form views as actions, its reports and its groups.
+   Workflows, integrations, examples and dependencies are not inferred.
+
+A `curated` or `own` file passes a light structural gate only (object, `schema_version`
+1, `module`, `summary`, list sections, model names, action names and workflow
+cross-references): with errors it is returned as is with `errors` filled. The JSON
+Schema validation of the Python package stays in `odoo-mcp-multiplat validate-description`
+and CI. See [module-description.md](module-description.md).
+
+- **`modules_list`** lists the installed modules (name, short description, state) sorted by
+  name, narrowed by a case-insensitive `query` on the name or the short description.
+  `description_source` is `curated`, `own` or `auto`; `models` and `actions` count the
+  objects and actions of a `curated` or `own` file and are 0 for `auto`, because the
+  discovery never runs for the whole list.
+- **`module_describe`** returns the description plus `registered_actions`: the names of
+  the `mcp.action` rows with `source = module` named `<module>_<action>`, i.e. the actions
+  of this module that `call_action` can run (with an `action` permission line).
+- **`capability_find`** answers *which module should I use?* Every installed module is
+  indexed with its short description, the plain text of its manifest description (1000
+  characters), the names and descriptions of its models (`ir.model`), and for `curated`
+  or `own` files the summary, tags, purposes, action names, titles and descriptions, report
+  descriptions and example requests. The `query` is cut into lowercase tokens of at
+  least 3 alphanumeric characters; each token scores once per module with the weight of
+  its best text: 3 for an action name or title, 2 for a tag, a model name or its
+  description, 1 elsewhere. Matches are sorted by score, then module name, limited by
+  `limit` (default 10, capped at `max_limit`) and each lists up to 5 `matched` texts.
+- **`description_draft`** (scope `admin`) returns the `auto` description of an installed
+  module as a `draft` to review, save as `static/description/mcp.json` in the module and
+  validate with the CLI; nothing is written anywhere.
+- **`register_actions_from_description`** (scope `admin`) upserts the `actions` of the
+  description into `mcp.action`. **Naming rule: the registry name is `<module>_<action>`**
+  (for instance `account_post`), so two modules cannot collide; the description becomes
+  `[<module>] <action description>`, `model` is the action's (inherited) model, `method`
+  and the three flags are copied, `scope` is `write` and `source` is `module`. A missing
+  action is `created`, an existing one is `updated` with `overwrite: true` or else
+  `skipped`; an action whose model is not a registered model goes to `invalid` with a
+  reason and is never created. A description with errors (or none) is refused with
+  `invalid_request` and `details.errors`. The operation runs as the user of the key like
+  every other one: creating actions also needs the Odoo rights of that user (an MCP
+  Administrator), a plain MCP user holding the `admin` scope gets `access_error`.
+
+```bash
+# Which module handles invoices?
+curl -s -X POST $BASE/mcp_multiplat/call "${H[@]}" \
+  -d '{"operation": "capability_find", "query": "post customer invoice", "limit": 3}'
+# {"ok": true, "result": {"matches": [{"module": "account", "score": 6, ...}]}, ...}
+
+# Register the actions of the account description (key with the admin scope)
+curl -s -X POST $BASE/mcp_multiplat/call "${H[@]}" \
+  -d '{"operation": "register_actions_from_description", "module": "account"}'
+# {"ok": true, "result": {"created": ["account_post", "account_reset_to_draft", ...],
+#  "updated": [], "skipped": [], "invalid": []}, "request_id": "..."}
+```
+
 ## Audit log
 
 One `mcp.audit.log` entry per request, written with `sudo()` so a plain user's call is
@@ -215,9 +292,11 @@ throw-away `postgres:16` and the official `odoo:<version>` image on a private Do
 network, installs the module into a fresh `test` database with `--test-enable
 --test-tags /mcp_server_multiplataform --stop-after-init`, exits with Odoo's exit code and
 removes both containers. Nothing is installed on the host and no `.venv` is created. The
-suite holds nine test modules of `TransactionCase` and `HttpCase` tests tagged
+suite holds eleven test modules of `TransactionCase` and `HttpCase` tests tagged
 `at_install`; CI ([ci.md](ci.md)) does not run them. Only Odoo 18 has been exercised so
-far; the 18/19/20 Docker matrix is planned with the CI work of T7.
+far; the 18/19/20 Docker matrix is planned with the CI work of T7. The module operations
+are covered by `TestMcpModuleOperations` (`test_mcp_controller.py`, `post_install`) and
+by the module operation cases of `test_mcp_executor.py`.
 
 ## Compatibility notes
 

@@ -31,6 +31,20 @@ Do **not** place the file under `static/src/`: Odoo includes every JavaScript fi
 there in `web.assets_web`, where it would be downloaded and executed on every
 backend page.
 
+## Runtime priority
+
+At runtime the Odoo module takes the first description it finds, in this order:
+
+1. **Curated copy** shipped inside `mcp_server_multiplataform` itself:
+   `data/module_descriptions/<module>.mcp.json` (the standard modules).
+2. **Own file** of the module: `static/description/mcp.json` (custom modules).
+3. **Auto-discovery** of the installed module from the registry (models, fields,
+   states, form buttons, reports, groups) when it has no file; a module without a
+   file is still described and operable.
+
+The `module_describe` operation reports which one applied in `source` (`curated`,
+`own`, `auto`).
+
 ## Validating
 
 ```bash
@@ -41,6 +55,12 @@ Exit code `0` when the file is valid, `1` otherwise, with one line per problem. 
 canonical schema is [`src/odoo_mcp_multiplat/schema/module-description-v1.json`](../src/odoo_mcp_multiplat/schema/module-description-v1.json)
 (JSON Schema 2020-12); it ships inside the `odoo-mcp-multiplat` package so Odoo and
 other consumers can read it without reimplementing the rules.
+
+At runtime the Odoo module applies only a **light structural gate** (object,
+`schema_version`, `module`, `summary`, list sections, model and action names,
+workflow cross-references); a file that fails it is returned with `errors` and is
+never registered. The full JSON Schema validation runs in the CLI and in CI, so
+validate every file there before shipping it.
 
 ## Structure
 
@@ -103,6 +123,14 @@ custom module).
 
 ## Drafting a description
 
-A generator that inspects a module (models, fields, buttons, actions, reports) and
-writes a draft `mcp.json` is planned for Fase 1. The draft is always reviewed and
-committed by a developer; it is never written automatically into a module.
+An administrator holding the `admin` scope gets a draft with the `description_draft`
+operation: it returns the auto-discovered description of any installed module, which
+is a complete `mcp.json` skeleton (models, key fields, states, buttons, reports,
+groups) to review, complete and commit as `static/description/mcp.json`. The draft
+is never written into a module automatically.
+
+Once a description is in place, `register_actions_from_description` registers its
+`actions` in the Odoo action registry under the name `<module>_<action>` (for
+instance `account_post`), so actions of two modules never collide. Calling a
+registered action still needs an `action` permission line and runs with the rights
+of the key's user. See [odoo-core.md](odoo-core.md).

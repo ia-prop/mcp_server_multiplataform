@@ -73,7 +73,8 @@ class McpModuleDescription(models.AbstractModel):
                 result = self._read_file(module_name, path)
                 result["source"] = source
                 return result
-        module = self.env["ir.module.module"].search([("name", "=", module_name)], limit=1)
+        # Structural metadata only; readable by every MCP key, not just system users.
+        module = self.env["ir.module.module"].sudo().search([("name", "=", module_name)], limit=1)
         if module.state == "installed":
             return {
                 "module": module_name,

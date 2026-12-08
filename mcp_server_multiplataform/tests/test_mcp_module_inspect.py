@@ -1,6 +1,8 @@
 # Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
 """Automatic module description from the registry: models, fields, states, buttons, reports, groups."""
 
+from types import SimpleNamespace
+
 from odoo.exceptions import UserError
 from odoo.tests import TransactionCase, tagged
 
@@ -36,6 +38,9 @@ class TestMcpModuleInspect(TransactionCase):
         self.assertEqual(button["method"], "action_create")
         self.assertEqual(button["title"], "Generate Key")
         self.assertFalse(button["confirmation_required"])
+        # buttons of views owned by other modules (base extends ir.module.module too)
+        # are not attributed to this module
+        self.assertFalse([a for a in result["actions"] if a["model"] == "ir.module.module"])
         permissions = {group["name"]: group["xml_id"] for group in result["permissions"]}
         self.assertEqual(
             permissions,
@@ -82,14 +87,10 @@ class TestMcpModuleInspect(TransactionCase):
         self.assertEqual(result["business_objects"], [])
 
     def test_malformed_form_view_is_skipped(self):
-        self.env["ir.ui.view"].create(
-            {
-                "name": "broken wizard form",
-                "model": "mcp.key.wizard",
-                "type": "form",
-                "arch": "<form><button",
-            }
-        )
+        # a malformed arch is rejected by the parser and only logged, never raised
+        # (the database repairs an arch written through the ORM, so use a stand-in view)
+        broken = SimpleNamespace(arch_db="<form><button", name="broken wizard form", id=0)
+        self.assertIsNone(self.env["ir.module.module"]._mcp_view_root(broken))
 
         result = self.module("mcp_server_multiplataform").mcp_inspect()
 

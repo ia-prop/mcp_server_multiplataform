@@ -6,6 +6,7 @@ import uuid
 from unittest.mock import patch
 
 from odoo.addons.mcp_server_multiplataform.models.mcp_exceptions import McpError
+from odoo.addons.mcp_server_multiplataform.models.mcp_executor import capability_score
 from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
@@ -253,3 +254,312 @@ class TestMcpExecutor(McpTestCommon):
         with self.assertRaises(McpError) as caught:
             executor._find_action("archive_partner")
         self.assertEqual((caught.exception.code, caught.exception.status), ("not_found", 404))
+
+    # Module operations
+
+    def admin_policy(self, *scopes):
+        """Create a key and a policy with ``admin`` plus ``scopes`` for the MCP administrator."""
+        self.generate_key(self.mcp_admin)
+        return (
+            self.env["mcp.key.policy"]
+            .sudo()
+            .create(
+                {
+                    "apikey_id": self.apikey_of(self.mcp_admin).id,
+                    "scope_ids": [
+                        Command.set((self.scope_admin | self.env["mcp.scope"].concat(*scopes)).ids)
+                    ],
+                }
+            )
+        )
+
+    def failing_as(self, policy, payload):
+        """Like ``failing`` for another policy: ``assertRaises`` would roll back the audit entry."""
+        try:
+            self.executor.dispatch(policy, payload, request_id=self.request_id)
+        except McpError as error:
+            return error
+        self.fail(f"{payload} did not fail")
+
+    def install_fake(self, name, shortdesc=None):
+        """Mark the listed module ``name`` as installed (nothing is really installed)."""
+        module = self.env["ir.module.module"].search([("name", "=", name)])
+        if not module:
+            module = self.env["ir.module.module"].create({"name": name})
+        module.write({"state": "installed", **({"shortdesc": shortdesc} if shortdesc else {})})
+        return module
+
+    def test_module_parameters_of_wrong_types_are_invalid_requests(self):
+        for payload in (
+            {"operation": "modules_list", "query": ["mcp"]},
+            {"operation": "module_describe", "module": 5},
+            {"operation": "capability_find", "query": "keys", "limit": "5"},
+            {"operation": "description_draft", "module": ["base"]},
+            {
+                "operation": "register_actions_from_description",
+                "module": "base",
+                "overwrite": "yes",
+            },
+        ):
+            with self.subTest(payload=payload):
+                self.request_id = uuid.uuid4().hex
+                self.assertInvalid(payload)
+
+    def test_module_operations_check_the_scope_before_the_module(self):
+        # this key holds read and write, not admin: refused before the module is looked up
+        error = self.failing({"operation": "description_draft", "module": "no_such_module"})
+        self.assertEqual((error.code, error.status), ("scope_required", 403))
+        self.assertEqual(self.audit_entry().error_code, "scope_required")
+
+    def test_module_operations_need_an_installed_module(self):
+        policy = self.admin_policy(self.scope_read)
+        for operation in (
+            "module_describe",
+            "description_draft",
+            "register_actions_from_description",
+        ):
+            with self.subTest(operation=operation):
+                self.request_id = uuid.uuid4().hex
+                payload = {"operation": operation, "module": "no_such_module"}
+                error = self.failing_as(policy, payload)
+                self.assertEqual((error.code, error.status), ("not_found", 404))
+                entry = self.audit_entry()
+                self.assertEqual(
+                    (entry.model, entry.success, entry.error_code),
+                    ("no_such_module", False, "not_found"),
+                )
+        self.install_fake("zz_fake_uninstalled", "Fake")
+        self.env["ir.module.module"].search(
+            [("name", "=", "zz_fake_uninstalled")]
+        ).state = "uninstalled"
+        self.request_id = uuid.uuid4().hex
+        error = self.failing({"operation": "module_describe", "module": "zz_fake_uninstalled"})
+        self.assertEqual((error.code, error.status), ("not_found", 404))
+        self.assertIn("uninstalled", error.message)
+
+    def test_modules_list_counts_come_from_description_files(self):
+        self.install_fake("zz_fake_installed", "Fake installed")
+        self.install_fake("account")  # listed but not installed in this database: curated file
+        modules = {
+            module["name"]: module
+            for module in self.dispatch({"operation": "modules_list"})["modules"]
+        }
+        fake = modules["zz_fake_installed"]
+        self.assertEqual(fake["shortdesc"], "Fake installed")
+        self.assertEqual(
+            (fake["description_source"], fake["models"], fake["actions"]), ("auto", 0, 0)
+        )
+        # a curated file is counted without running the discovery
+        account = modules["account"]
+        self.assertEqual(
+            (account["description_source"], account["models"], account["actions"]),
+            ("curated", 2, 5),
+        )
+        narrowed = self.dispatch({"operation": "modules_list", "query": "fake INSTALLED"})[
+            "modules"
+        ]
+        self.assertEqual([module["name"] for module in narrowed], ["zz_fake_installed"])
+
+    def test_capability_score_takes_the_best_weight_of_every_token(self):
+        texts = [
+            ("Customer invoices, credit notes", 1),
+            ("invoicing", 2),
+            ("account.move", 2),
+            ("Post invoice", 3),
+            ("Partner", 1),
+        ]
+        self.assertEqual(
+            capability_score(texts, ["invoice", "move"]),
+            # "invoice": best 3 (action title), "move": 2 (model name); "invoicing" has no
+            # "invoice" substring; matched texts by weight, then position
+            (5, ["Post invoice", "account.move", "Customer invoices, credit notes"]),
+        )
+        self.assertEqual(capability_score(texts, ["nothing"]), (0, []))
+        self.assertEqual(
+            capability_score(texts[:4] * 2, ["invoice"]),
+            (3, ["Post invoice", "Customer invoices, credit notes"]),
+        )
+
+    def test_capability_find_ranks_curated_and_auto_modules(self):
+        self.install_fake("account")
+        self.env["ir.config_parameter"].sudo().set_param("mcp_server_multiplataform.max_limit", "2")
+        result = self.dispatch(
+            {"operation": "capability_find", "query": "Post invoice", "limit": 50}
+        )
+        matches = result["matches"]
+        self.assertGreaterEqual(len(matches), 1)
+        self.assertLessEqual(len(matches), 2)  # clamped to the maximum
+        self.assertEqual(matches[0]["module"], "account")
+        self.assertEqual((matches[0]["score"], matches[0]["source"]), (6, "curated"))
+        self.assertEqual(
+            matches[0]["summary"],
+            "Invoicing and accounting: customer invoices, credit notes, vendor bills and payments.",
+        )
+        self.assertIn("Post invoice", matches[0]["matched"])
+        self.assertEqual(
+            [(match["score"], match["module"]) for match in matches],
+            sorted(
+                ((match["score"], match["module"]) for match in matches),
+                key=lambda m: (-m[0], m[1]),
+            ),
+        )
+        result = self.dispatch(
+            {"operation": "capability_find", "query": "Post invoice", "limit": 0}
+        )
+        self.assertLessEqual(len(result["matches"]), 2)
+        self.env["ir.config_parameter"].sudo().set_param(
+            "mcp_server_multiplataform.max_limit", "100"
+        )
+        # without a limit: the default of 10 matches, clamped to the maximum
+        result = self.dispatch({"operation": "capability_find", "query": "Post invoice"})
+        self.assertLessEqual(len(result["matches"]), 10)
+        self.assertEqual(result["matches"][0]["module"], "account")
+
+    def test_capability_find_without_a_searchable_token_is_an_invalid_request(self):
+        for query in ("", "  ", "ab"):
+            with self.subTest(query=query):
+                self.request_id = uuid.uuid4().hex
+                self.assertInvalid({"operation": "capability_find", "query": query})
+
+    def test_module_describe_lists_the_actions_registered_from_the_module(self):
+        partner_model = self.partner_model.id
+        write_scope = self.scope_write.id
+        self.env["mcp.action"].sudo().create(
+            [
+                {
+                    "name": "base_x",
+                    "method": "action_archive",
+                    "model_id": partner_model,
+                    "scope_id": write_scope,
+                    "source": "module",
+                },
+                {
+                    "name": "base_x_archived",
+                    "method": "action_archive",
+                    "model_id": partner_model,
+                    "scope_id": write_scope,
+                    "source": "module",
+                    "active": False,
+                },
+                {
+                    "name": "other_y",
+                    "method": "action_archive",
+                    "model_id": partner_model,
+                    "scope_id": write_scope,
+                    "source": "module",
+                },
+                {
+                    "name": "base_z",
+                    "method": "action_archive",
+                    "model_id": partner_model,
+                    "scope_id": write_scope,
+                    "source": "manual",
+                },
+            ]
+        )
+        result = self.dispatch({"operation": "module_describe", "module": "base"})
+        self.assertEqual(result["module"], "base")
+        self.assertEqual(result["registered_actions"], ["base_x", "base_x_archived"])
+        self.assertIn("summary", result["description"])
+
+    def test_register_actions_from_description_creates_updates_and_skips(self):
+        policy = self.admin_policy()
+        reader = type(self.env["mcp.module.description"])
+        description = {
+            "module": "base",
+            "source": "own",
+            "errors": [],
+            "description": {
+                "actions": [
+                    {
+                        "name": "good",
+                        "title": "Confirm",
+                        "description": "Confirm the partners",
+                        "method": "action_confirm",
+                        "model": "res.partner",
+                        "confirmation_required": True,
+                        "destructive": True,
+                        "idempotent": False,
+                    },
+                    {
+                        "name": "bad",
+                        "description": "No such model",
+                        "method": "action_confirm",
+                        "model": "no.such.model",
+                    },
+                    {
+                        "name": "orphan",
+                        "description": "No model at all",
+                        "method": "action_confirm",
+                    },
+                ]
+            },
+        }
+        payload = {"operation": "register_actions_from_description", "module": "base"}
+
+        def register(**extra):
+            with patch.object(reader, "for_module", return_value=description):
+                return self.executor.dispatch(
+                    policy, {**payload, **extra}, request_id=uuid.uuid4().hex
+                )
+
+        result = register()
+        self.assertEqual(result["created"], ["base_good"])
+        self.assertEqual([item["name"] for item in result["invalid"]], ["base_bad", "base_orphan"])
+        self.assertTrue(all("model" in item["reason"] for item in result["invalid"]))
+        action = self.env["mcp.action"].sudo().search([("name", "=", "base_good")])
+        self.assertEqual(action.model_id, self.partner_model)
+        self.assertEqual(action.method, "action_confirm")
+        self.assertEqual(action.scope_id, self.scope_write)
+        self.assertEqual(action.source, "module")
+        self.assertEqual(action.description, "[base] Confirm the partners")
+        self.assertEqual(
+            (action.confirmation_required, action.destructive, action.idempotent),
+            (True, True, False),
+        )
+        self.assertFalse(
+            self.env["mcp.action"].sudo().search([("name", "in", ["base_bad", "base_orphan"])])
+        )
+        # a second call skips; overwrite updates the fields of the existing action
+        action.write({"description": "edited", "confirmation_required": False})
+        self.assertEqual(register()["skipped"], ["base_good"])
+        self.assertEqual(action.description, "edited")
+        self.assertEqual(register(overwrite=True)["updated"], ["base_good"])
+        self.assertEqual(action.description, "[base] Confirm the partners")
+        self.assertTrue(action.confirmation_required)
+        self.assertEqual(len(self.env["mcp.action"].sudo().search([("name", "=", "base_good")])), 1)
+
+    def test_register_actions_from_description_refuses_a_description_with_errors(self):
+        policy = self.admin_policy()
+        reader = type(self.env["mcp.module.description"])
+        broken = {
+            "module": "base",
+            "source": "own",
+            "errors": ["summary: must be a non-empty string"],
+            "description": {
+                "actions": [{"name": "x", "method": "action_confirm", "model": "res.partner"}]
+            },
+        }
+        self.request_id = uuid.uuid4().hex
+        with patch.object(reader, "for_module", return_value=broken):
+            error = self.failing_as(
+                policy, {"operation": "register_actions_from_description", "module": "base"}
+            )
+        self.assertEqual((error.code, error.status), ("invalid_request", 400))
+        self.assertEqual(error.details, {"errors": ["summary: must be a non-empty string"]})
+        self.assertFalse(self.env["mcp.action"].sudo().search([("name", "=", "base_x")]))
+        self.assertEqual(self.audit_entry().error_code, "invalid_request")
+
+    def test_register_actions_from_description_skips_the_actions_of_unregistered_models(self):
+        # account is marked installed but its models are not loaded: nothing is registered
+        policy = self.admin_policy()
+        self.install_fake("account")
+        result = self.executor.dispatch(
+            policy,
+            {"operation": "register_actions_from_description", "module": "account"},
+            request_id=uuid.uuid4().hex,
+        )
+        self.assertEqual(result["created"], [])
+        self.assertEqual(len(result["invalid"]), 5)
+        self.assertTrue(all("account." in item["reason"] for item in result["invalid"]))
+        self.assertFalse(self.env["mcp.action"].sudo().search([("name", "=like", "account_%")]))
