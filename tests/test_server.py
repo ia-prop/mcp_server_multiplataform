@@ -135,7 +135,8 @@ async def test_every_tool_is_listed_with_its_annotations_and_a_schema() -> None:
         assert tool.output_schema is not None, name
         assert tool.output_schema["type"] == "object", name
         assert tool.annotations is not None, name
-        assert tool.annotations.open_world_hint is False, name
+        # a registered action may send emails or submit e-invoices: it reaches outside Odoo
+        assert tool.annotations.open_world_hint is (name == "odoo_call_action"), name
     for name in READ_ONLY_TOOLS:
         assert annotations_of(tools, name).read_only_hint is True, name
         assert annotations_of(tools, name).idempotent_hint is True, name
@@ -179,7 +180,7 @@ async def test_a_tool_error_is_an_error_result_with_the_message_and_without_the_
 
 
 async def test_a_confirmation_stops_the_tool_with_a_question() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         error = {
             "code": "confirmation_required",
             "message": "confirm",

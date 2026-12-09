@@ -30,6 +30,10 @@ DESTRUCTIVE = ToolAnnotations(
     read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=False
 )
 """Writes, and may change or remove existing records."""
+DESTRUCTIVE_OPEN = ToolAnnotations(
+    read_only_hint=False, destructive_hint=True, idempotent_hint=False, open_world_hint=True
+)
+"""Writes, and the registered action may reach outside Odoo (emails, e-invoicing)."""
 
 TOOL_NAMES = (
     "odoo_capabilities",
@@ -63,14 +67,18 @@ ANNOTATIONS: dict[str, ToolAnnotations] = {
     "odoo_create": ADDITIVE,
     "odoo_write": DESTRUCTIVE,
     "odoo_unlink": DESTRUCTIVE,
-    "odoo_call_action": DESTRUCTIVE,
+    "odoo_call_action": DESTRUCTIVE_OPEN,
     "odoo_register_actions": DESTRUCTIVE,
 }
 
 
 def _payload(operation: str, result: Any) -> dict[str, Any]:
-    """Wrap the ``result`` of the endpoint as structured output with its summary."""
+    """Wrap the ``result`` of the endpoint as structured output with its summary.
+
+    The text summary always wins: a field of the result named ``summary`` is replaced.
+    """
     payload = dict(result) if isinstance(result, dict) else {"result": result}
+    # Assigned last, so the text summary always wins over a field of the result.
     payload["summary"] = summarize_result(operation, result)
     return payload
 
@@ -205,7 +213,7 @@ class OdooTools:
         return _payload("create", self._call("create", model=model, values=values, fields=fields))
 
     def odoo_write(self, model: str, ids: list[int], values: dict[str, Any]) -> dict[str, Any]:
-        """Write field values on existing records of an Odoo model; returns the number of updated records.
+        """Write field values on existing records of an Odoo model; returns the ids of the updated records.
 
         Scope needed: ``write`` and a ``write`` permission line on ``model``. The whole call
         is refused with ``not_found`` when one of ``ids`` does not exist. May change
@@ -214,7 +222,7 @@ class OdooTools:
         return _payload("write", self._call("write", model=model, ids=ids, values=values))
 
     def odoo_unlink(self, model: str, ids: list[int]) -> dict[str, Any]:
-        """Delete records of an Odoo model; returns the number of deleted records. Destructive and irreversible through this server.
+        """Delete records of an Odoo model; returns the ids of the deleted records. Destructive and irreversible through this server.
 
         Scope needed: ``write`` and an ``unlink`` permission line on ``model``. The whole
         call is refused with ``not_found`` when one of ``ids`` does not exist. Ask the user
@@ -236,15 +244,12 @@ class OdooTools:
         Scope needed: the scope of the action and an ``action`` permission line on its
         model. ``kwargs`` are the keyword arguments of the method. When the result has
         ``status`` ``confirmation_required``, show its ``question`` to the user and only
-        then call again with ``confirmed`` true: nothing has run yet. ``status`` ``done``
-        means the action ran.
+        then call again with ``confirmed`` true: nothing has run yet. ``confirmed`` false
+        is not sent. ``status`` ``done`` means the action ran.
         """
-        params = {
-            "action": action,
-            "ids": ids,
-            "kwargs": kwargs,
-            "confirmed": confirmed,
-        }
+        params: dict[str, Any] = {"action": action, "ids": ids, "kwargs": kwargs}
+        if confirmed is True:
+            params["confirmed"] = True
         try:
             result = self.client.call(
                 "call_action", **{key: value for key, value in params.items() if value is not None}

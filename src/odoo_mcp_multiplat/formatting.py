@@ -385,10 +385,11 @@ def summarize_result(operation: str, result: Any) -> str:
         if result.get("record"):
             text += "\n" + render_records([result["record"]])
         return text
+    # The executor returns the ids of the written and deleted records, never a count.
     if operation == "write":
-        return f"Updated {result.get('updated')} record{'s' if result.get('updated') != 1 else ''}."
+        return f"Updated records: {_join(result.get('updated') or [])}."
     if operation == "unlink":
-        return f"Deleted {result.get('deleted')} record{'s' if result.get('deleted') != 1 else ''}."
+        return f"Deleted records: {_join(result.get('deleted') or [])}."
     if operation == "call_action":
         ids = result.get("ids") or []
         records = f"records {_join(ids)}" if ids else "no records"

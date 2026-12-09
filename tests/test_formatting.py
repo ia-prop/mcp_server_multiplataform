@@ -200,8 +200,11 @@ def test_render_capabilities_with_no_actions_says_so() -> None:
     [
         ("count", {"count": 3}, "3 records."),
         ("create", {"id": 12}, "Created record #12."),
-        ("write", {"updated": 2}, "Updated 2 records."),
-        ("unlink", {"deleted": 1}, "Deleted 1 record."),
+        # The executor returns the ids of the written and deleted records, not a count.
+        ("write", {"updated": [3, 7]}, "Updated records: 3, 7."),
+        ("unlink", {"deleted": [5]}, "Deleted records: 5."),
+        ("write", {"updated": []}, "Updated records: none."),
+        ("unlink", {"deleted": []}, "Deleted records: none."),
         (
             "search_read",
             {"records": [{"id": 7, "name": "A"}], "total": 9, "limit": 5, "offset": 0},

@@ -105,7 +105,10 @@ def run_server(server: MCPServer, transport: str) -> None:
 
 
 def serve(transport: str = "stdio", *, health_check: bool = False) -> int:
-    """Run the MCP server; return the exit code (see the module docstring)."""
+    """Run the MCP server; return the exit code (see the module docstring).
+
+    The Odoo client is closed on every exit path.
+    """
     try:
         settings = Settings.from_env()
     except ConfigError as exc:
@@ -121,10 +124,12 @@ def serve(transport: str = "stdio", *, health_check: bool = False) -> int:
                 print(f"{PROG}: the health check failed: {exc}", file=sys.stderr)
                 return 3
         server = build_server(settings, client)
-    except BaseException:
+        run_server(server, transport)
+    finally:
+        # Every exit path: a failed health check, a server that cannot be built or that
+        # fails to run, and a normal stop (the lifespan of the server closes it too;
+        # closing twice is harmless).
         client.close()
-        raise
-    run_server(server, transport)
     return 0
 
 

@@ -12,7 +12,11 @@ import pytest
 import odoo_mcp_multiplat.__main__ as cli
 from odoo_mcp_multiplat import __version__
 from odoo_mcp_multiplat.__main__ import main
-from odoo_mcp_multiplat.odoo_client import OdooMcpClient
+from odoo_mcp_multiplat.odoo_client import (
+    HEALTH_ERROR_CODE,
+    OdooMcpClient,
+    OdooMcpError,
+)
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 ACCOUNT = EXAMPLES_DIR / "account.mcp.json"
@@ -251,3 +255,89 @@ def test_serve_without_health_check_starts_without_a_request(
     assert main(["serve"]) == 0
     assert run == ["stdio"]
     assert seen == []
+
+
+# --- serve: the client is closed on every exit path ---------------------------------
+
+
+class FakeClient:
+    """A stand-in for ``OdooMcpClient`` whose ``close`` is recorded."""
+
+    def __init__(self, _settings: Any) -> None:
+        self.closed = False
+
+    def health(self) -> dict[str, Any]:
+        raise OdooMcpError(
+            HEALTH_ERROR_CODE, "Odoo answered the health check with HTTP 503.", status=503
+        )
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_clients(monkeypatch: pytest.MonkeyPatch) -> list[FakeClient]:
+    """Make ``serve`` build ``FakeClient`` instances; the list holds them in creation order."""
+    created: list[FakeClient] = []
+
+    def build(settings: Any) -> FakeClient:
+        client = FakeClient(settings)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr(cli, "OdooMcpClient", build)
+    return created
+
+
+@pytest.fixture
+def valid_environment(clean_environment: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """A configuration ``Settings.from_env`` accepts (``clean_environment`` first)."""
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    return clean_environment
+
+
+def test_serve_closes_the_client_when_the_health_check_fails(
+    valid_environment: pytest.MonkeyPatch,
+    fake_clients: list[FakeClient],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["serve", "--health-check"]) == 3
+
+    assert "health" in capsys.readouterr().err.lower()
+    (client,) = fake_clients
+    assert client.closed is True
+
+
+@pytest.mark.parametrize("arguments", [["serve"], ["serve", "--health-check"]])
+def test_serve_closes_the_client_when_the_server_stops(
+    valid_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_clients: list[FakeClient],
+    arguments: list[str],
+) -> None:
+    monkeypatch.setattr(FakeClient, "health", lambda self: {"status": "ok"})
+    monkeypatch.setattr(cli, "run_server", lambda server, transport: None)
+
+    assert main(arguments) == 0
+
+    (client,) = fake_clients
+    assert client.closed is True
+
+
+def test_serve_closes_the_client_when_the_server_fails_to_run(
+    valid_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_clients: list[FakeClient],
+) -> None:
+    def failing_run_server(server: Any, transport: str) -> None:
+        raise RuntimeError("stdio closed")
+
+    monkeypatch.setattr(FakeClient, "health", lambda self: {"status": "ok"})
+    monkeypatch.setattr(cli, "run_server", failing_run_server)
+
+    with pytest.raises(RuntimeError, match="stdio closed"):
+        main(["serve", "--health-check"])
+
+    (client,) = fake_clients
+    assert client.closed is True

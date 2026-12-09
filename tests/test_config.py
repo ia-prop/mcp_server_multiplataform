@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+
 from odoo_mcp_multiplat.config import ConfigError, Settings
 
 KEY = "sk-live-0123456789abcdef"
@@ -82,7 +83,24 @@ def test_settings_repr_does_not_show_the_key() -> None:
     settings = Settings.from_env(GOOD)
 
     assert KEY not in repr(settings)
+    assert KEY not in str(settings)
     assert "odoo_url=" in repr(settings)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "HTTPS://ODOO.EXAMPLE.COM/odoo/",
+        "http://[::1]:8069",
+        "https://odoo.example.com/odoo",
+    ],
+    ids=["upper-case-scheme-and-host", "ipv6-and-port", "path-prefix"],
+)
+def test_from_env_accepts_every_well_formed_base_url_and_keeps_it_as_written(url: str) -> None:
+    settings = Settings.from_env({**GOOD, "ODOO_URL": url})
+
+    assert settings.odoo_url == url.rstrip("/")
+    assert settings.call_url == url.rstrip("/") + "/mcp_multiplat/call"
 
 
 # --- Settings.from_env: missing and invalid variables ---------------------------
@@ -128,7 +146,6 @@ def test_missing_key_raises_a_config_error_naming_the_key_variable() -> None:
         "//odoo.example.com",
         "ftp://odoo.example.com",
         "localhost:8069",
-        "https:/odoo.example.com",
     ],
 )
 def test_url_without_an_http_scheme_raises_a_config_error(url: str) -> None:
@@ -140,6 +157,78 @@ def test_url_without_an_http_scheme_raises_a_config_error(url: str) -> None:
     assert "ODOO_URL" in str(error)
     assert "http" in str(error)
     assert KEY not in str(error)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://admin:s3cret@db.corp.example",
+        "https://admin@db.corp.example",
+        "https://db.corp.example?db=prod",
+        "https://db.corp.example/odoo?",
+        "https://db.corp.example/#prod",
+        "https://",
+        "https://db.corp.example:abc",
+        "https://db.corp.example:99999",
+        "https://od\too.example.com",
+    ],
+    ids=[
+        "user-and-password",
+        "user",
+        "query",
+        "empty-query",
+        "fragment",
+        "no-host",
+        "port-not-a-number",
+        "port-out-of-range",
+        "non-printable-character",
+    ],
+)
+def test_url_that_is_not_a_plain_base_url_raises_a_config_error_naming_no_value(url: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        Settings.from_env({**GOOD, "ODOO_URL": url})
+
+    error = excinfo.value
+    assert error.missing == ("ODOO_URL",)
+    for text in (str(error), repr(error)):
+        assert "ODOO_URL" in text
+        assert KEY not in text
+        # The URL is a value too (it may hold credentials): none of it is ever echoed.
+        assert "corp.example" not in text
+        assert "admin" not in text
+        assert "s3cret" not in text
+        assert "99999" not in text
+
+
+@pytest.mark.parametrize(
+    ("url", "reason"),
+    [
+        ("ftp://odoo.example.com", "must start with http:// or https://"),
+        ("https://", "must contain a host"),
+        ("https:/odoo.example.com", "must contain a host"),
+        ("https://admin:s3cret@odoo.example.com", "must not contain user credentials"),
+        ("https://odoo.example.com?db=prod", "must not contain a query string"),
+        ("https://odoo.example.com/#prod", "must not contain a fragment"),
+        ("https://odoo.example.com:99999", "must use a port between 0 and 65535"),
+        ("https://odoo.example.com:abc", "is not a valid URL"),
+    ],
+)
+def test_each_refused_url_names_its_reason(url: str, reason: str) -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        Settings.from_env({**GOOD, "ODOO_URL": url})
+
+    assert str(excinfo.value) == f"Invalid configuration: ODOO_URL {reason}"
+
+
+def test_an_invalid_url_is_reported_with_the_other_problems() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        Settings.from_env(
+            {"ODOO_URL": "https://odoo.example.com?db=prod", "ODOO_MCP_TIMEOUT": "abc"}
+        )
+
+    error = excinfo.value
+    assert error.missing == ("ODOO_URL", "ODOO_MCP_KEY", "ODOO_MCP_TIMEOUT")
+    assert "ODOO_URL must not contain a query string" in str(error)
 
 
 @pytest.mark.parametrize("value", ["abc", "0", "-5", "nan", "inf"])

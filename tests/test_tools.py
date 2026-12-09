@@ -54,8 +54,8 @@ RESULTS: dict[str, Any] = {
     "read": {"records": [{"id": 7, "name": "A"}], "missing": []},
     "count": {"count": 3},
     "create": {"id": 12},
-    "write": {"updated": 1},
-    "unlink": {"deleted": 1},
+    "write": {"updated": [7]},
+    "unlink": {"deleted": [7]},
     "call_action": {"result": None, "ids": [7]},
     "description_draft": {"module": "account", "draft": {"summary": "d"}, "hint": "review"},
     "register_actions_from_description": {
@@ -176,6 +176,46 @@ def test_a_result_that_is_not_an_object_is_wrapped() -> None:
     assert result == {"result": [1, 2], "summary": summarize_result("read", [1, 2])}
 
 
+def test_the_summary_of_the_package_wins_over_a_field_of_the_result() -> None:
+    # The executor returns no top-level "summary" today; a later operation could.
+    result_of_endpoint = {"summary": "a field of the endpoint", "n": 1}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=ok_envelope(result_of_endpoint))
+
+    result = make_tools(handler).odoo_read(model="res.partner", ids=[1])
+
+    assert result == {
+        "summary": summarize_result("read", result_of_endpoint),
+        "n": 1,
+    }
+
+
+# --- result shapes of the endpoint -----------------------------------------------
+
+
+def test_write_and_unlink_return_the_ids_as_the_endpoint_does() -> None:
+    """The executor answers ``{"updated": [ids]}`` and ``{"deleted": [ids]}``: lists of ids."""
+    results = {"write": {"updated": [7, 9]}, "unlink": {"deleted": [5]}}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        operation = json.loads(request.content)["operation"]
+        return httpx.Response(200, json=ok_envelope(results[operation]))
+
+    tools = make_tools(handler)
+
+    written = tools.odoo_write(model="res.partner", ids=[7, 9], values={"name": "B"})
+    deleted = tools.odoo_unlink(model="res.partner", ids=[5])
+
+    assert written == {"updated": [7, 9], "summary": "Updated records: 7, 9."}
+    assert deleted == {"deleted": [5], "summary": "Deleted records: 5."}
+    # The descriptions are what the model reads: they promise ids, not a number.
+    assert "returns the ids of the updated records" in (OdooTools.odoo_write.__doc__ or "")
+    assert "returns the ids of the deleted records" in (OdooTools.odoo_unlink.__doc__ or "")
+    assert "number of" not in (OdooTools.odoo_write.__doc__ or "")
+    assert "number of" not in (OdooTools.odoo_unlink.__doc__ or "")
+
+
 # --- confirmation flow ------------------------------------------------------------
 
 
@@ -218,6 +258,26 @@ def test_the_confirmed_call_is_done() -> None:
         "summary": summarize_result("call_action", {"result": None, "ids": [7]}),
     }
     assert json.loads(seen[1].content)["confirmed"] is True
+
+
+def test_confirmed_is_sent_only_when_true() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=ok_envelope(RESULTS["call_action"]))
+
+    tools = make_tools(handler)
+
+    tools.odoo_call_action(action="post")
+    tools.odoo_call_action(action="post", confirmed=False)
+    tools.odoo_call_action(action="post", confirmed=True)
+
+    assert [json.loads(request.content) for request in seen] == [
+        {"operation": "call_action", "action": "post"},
+        {"operation": "call_action", "action": "post"},
+        {"operation": "call_action", "action": "post", "confirmed": True},
+    ]
 
 
 # --- errors -----------------------------------------------------------------------

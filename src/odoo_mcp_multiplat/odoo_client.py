@@ -67,18 +67,18 @@ class OdooMcpError(Exception):
 
 
 class OdooMcpClient:
-    """Synchronous client of ``POST /mcp_multiplat/call`` and ``GET /mcp_multiplat/health``."""
+    """Synchronous client of ``POST /mcp_multiplat/call`` and ``GET /mcp_multiplat/health``.
+
+    The bearer key is sent to ``call`` only: ``health`` is a public endpoint, and its
+    request goes out without an ``Authorization`` header.
+    """
 
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
         self.settings = settings
         self._http = httpx.Client(
             transport=transport,
             timeout=settings.timeout,
-            headers={
-                "Authorization": f"Bearer {settings.api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
         )
 
     def __enter__(self) -> OdooMcpClient:
@@ -97,7 +97,10 @@ class OdooMcpClient:
         self._http.close()
 
     def health(self) -> dict[str, Any]:
-        """Return the public health answer of the module (``GET /mcp_multiplat/health``)."""
+        """Return the public health answer of the module (``GET /mcp_multiplat/health``).
+
+        The request carries no ``Authorization`` header.
+        """
         response = self._request("GET", self.settings.health_url)
         if response.status_code != 200:
             raise OdooMcpError(
@@ -124,7 +127,10 @@ class OdooMcpClient:
         if "operation" in params:
             raise TypeError("call() got a parameter named 'operation'; pass it positionally")
         response = self._request(
-            "POST", self.settings.call_url, json={"operation": operation, **params}
+            "POST",
+            self.settings.call_url,
+            headers={"Authorization": f"Bearer {self.settings.api_key}"},
+            json={"operation": operation, **params},
         )
         return self._unwrap(response)
 

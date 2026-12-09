@@ -354,6 +354,20 @@ def test_health_gets_the_health_url_and_returns_the_body() -> None:
     assert str(request.url) == HEALTH_URL
 
 
+def test_health_is_sent_without_the_bearer_key() -> None:
+    """The health endpoint is public: the key travels only to ``POST /mcp_multiplat/call``."""
+    seen: list[httpx.Request] = []
+
+    with make_client(echo_ok(seen)) as client:
+        client.health()
+
+    (request,) = seen
+    assert "Authorization" not in request.headers  # case-insensitive in httpx
+    assert KEY not in str(request.headers)
+    assert request.headers["Accept"] == "application/json"
+    assert request.headers["Content-Type"] == "application/json"
+
+
 @pytest.mark.parametrize("status", [401, 404, 500, 503])
 def test_health_with_a_non_200_status_is_a_health_error(status: int) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
