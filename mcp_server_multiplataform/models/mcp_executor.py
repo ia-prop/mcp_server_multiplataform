@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 
+from odoo.addons.mcp_server_multiplataform.models.mcp_compat import get_config_parameter
 from odoo.addons.mcp_server_multiplataform.models.mcp_exceptions import McpError
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.tools import html2plaintext
@@ -360,11 +361,10 @@ class McpExecutor(models.AbstractModel):
 
     def _limits(self):
         """Return ``(default_limit, max_limit)`` from the system parameters, with sane defaults."""
-        icp = self.env["ir.config_parameter"].sudo()
         limits = []
         for key, fallback in DEFAULT_LIMITS.items():
             try:
-                value = int(icp.get_param(LIMIT_PARAMS % key, fallback))
+                value = int(get_config_parameter(self.env, LIMIT_PARAMS % key, fallback))
             except (TypeError, ValueError):
                 value = fallback
             limits.append(max(value, 1))

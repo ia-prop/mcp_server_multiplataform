@@ -4,6 +4,7 @@
 from datetime import datetime
 from unittest.mock import patch
 
+from odoo.addons.base.models import res_users as base_res_users
 from odoo.addons.mcp_server_multiplataform.models.mcp_compat import API_KEY_SCOPE_FOR_MCP
 from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
 from odoo.exceptions import AccessError, UserError
@@ -11,8 +12,10 @@ from odoo.tests import tagged
 
 from odoo import Command
 
-# 20 random bytes in hexadecimal, see ``API_KEY_SIZE`` in ``odoo.addons.base.models.res_users``.
-KEY_LENGTH = 40
+# The raw key of Odoo base: ``API_KEY_SIZE`` random bytes in hexadecimal. Odoo 20.1 (also the
+# 20.0 nightly 20.0-20261203) appends ``API_KEY_SUFFIX`` to the token, see
+# ``odoo/tools/api_key.py`` of that version; 18 and 19 have no suffix.
+KEY_LENGTH = base_res_users.API_KEY_SIZE * 2 + len(getattr(base_res_users, "API_KEY_SUFFIX", ""))
 
 
 @tagged("at_install")

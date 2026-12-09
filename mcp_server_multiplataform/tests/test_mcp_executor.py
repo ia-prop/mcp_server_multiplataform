@@ -5,6 +5,7 @@ import json
 import uuid
 from unittest.mock import patch
 
+from odoo.addons.mcp_server_multiplataform.models.mcp_compat import set_config_parameter
 from odoo.addons.mcp_server_multiplataform.models.mcp_exceptions import McpError
 from odoo.addons.mcp_server_multiplataform.models.mcp_executor import capability_score
 from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
@@ -382,7 +383,7 @@ class TestMcpExecutor(McpTestCommon):
 
     def test_capability_find_ranks_curated_and_auto_modules(self):
         self.install_fake("account")
-        self.env["ir.config_parameter"].sudo().set_param("mcp_server_multiplataform.max_limit", "2")
+        set_config_parameter(self.env, "mcp_server_multiplataform.max_limit", "2")
         result = self.dispatch(
             {"operation": "capability_find", "query": "Post invoice", "limit": 50}
         )
@@ -407,9 +408,7 @@ class TestMcpExecutor(McpTestCommon):
             {"operation": "capability_find", "query": "Post invoice", "limit": 0}
         )
         self.assertLessEqual(len(result["matches"]), 2)
-        self.env["ir.config_parameter"].sudo().set_param(
-            "mcp_server_multiplataform.max_limit", "100"
-        )
+        set_config_parameter(self.env, "mcp_server_multiplataform.max_limit", "100")
         # without a limit: the default of 10 matches, clamped to the maximum
         result = self.dispatch({"operation": "capability_find", "query": "Post invoice"})
         self.assertLessEqual(len(result["matches"]), 10)

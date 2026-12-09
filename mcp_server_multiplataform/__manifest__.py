@@ -22,7 +22,6 @@ Works on Odoo 18, 19 and 20, Community and Enterprise.
     "depends": ["base"],
     "data": [
         "security/security.xml",
-        "security/ir.model.access.csv",
         "data/mcp_scopes.xml",
         "views/mcp_views.xml",
     ],

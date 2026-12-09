@@ -1,6 +1,7 @@
 # Part of MCP Server Multiplataform. See LICENSE file for full copyright and licensing details.
 """Security layer: groups, access rights, record rules and the backend views."""
 
+from odoo.addons.mcp_server_multiplataform.models.mcp_security import ACCESS_RULES, RECORD_RULES
 from odoo.addons.mcp_server_multiplataform.tests.mcp_test_common import McpTestCommon
 from odoo.exceptions import AccessError
 from odoo.tests import tagged
@@ -141,7 +142,60 @@ class TestMcpSecurity(McpTestCommon):
         records.search([])[:5].read(field_names)
 
     def test_admin_menus_are_restricted(self):
+        # Odoo 19 renamed the ``groups_id`` field of ir.ui.menu to ``group_ids``.
+        groups_field = "group_ids" if "group_ids" in self.env["ir.ui.menu"]._fields else "groups_id"
         for xmlid in ("menu_mcp_permissions", "menu_mcp_actions", "menu_mcp_audit"):
             menu = self.env.ref(f"{MODULE}.{xmlid}")
-            self.assertIn(self.group_mcp_admin, menu.groups_id)
-        self.assertFalse(self.env.ref(f"{MODULE}.menu_mcp_key_policies").groups_id)
+            self.assertIn(self.group_mcp_admin, menu[groups_field])
+        self.assertFalse(self.env.ref(f"{MODULE}.menu_mcp_key_policies")[groups_field])
+
+    def test_security_records_exist_on_every_version(self):
+        # Odoo 20 replaced ir.model.access and ir.rule with ir.access, where a record rule is the
+        # domain of the access of its model and group; res.groups._mcp_load_security loads every
+        # entry with the security model of the running version.
+        on_access = "ir.access" in self.env
+        for entry in ACCESS_RULES:
+            xmlid = entry["xmlid"]
+            access = self.env.ref(f"{MODULE}.{xmlid}")
+            self.assertEqual(access._name, "ir.access" if on_access else "ir.model.access", xmlid)
+            self.assertEqual(
+                access.model_id.model, self.env.ref(f"{MODULE}.{entry['model']}").model
+            )
+            self.assertEqual(access.group_id, self.group_of(entry), xmlid)
+            if on_access:
+                granted = (access.for_read, access.for_write, access.for_create, access.for_unlink)
+            else:
+                granted = (
+                    access.perm_read,
+                    access.perm_write,
+                    access.perm_create,
+                    access.perm_unlink,
+                )
+            self.assertEqual(
+                granted, (entry["read"], entry["write"], entry["create"], entry["unlink"]), xmlid
+            )
+        for entry in RECORD_RULES:
+            xmlid = entry["xmlid"]
+            rule = self.env.ref(f"{MODULE}.{xmlid}")
+            self.assertEqual(rule._name, "ir.access" if on_access else "ir.rule", xmlid)
+            self.assertEqual(rule.model_id.model, self.env.ref(f"{MODULE}.{entry['model']}").model)
+            self.assertEqual(
+                rule.group_id if on_access else rule.groups, self.group_of(entry), xmlid
+            )
+            self.assertEqual(
+                rule.domain if on_access else rule.domain_force, entry["domain"], xmlid
+            )
+            if on_access:
+                # one row per model and group: the rule is the access of its group
+                access = next(
+                    candidate
+                    for candidate in ACCESS_RULES
+                    if (candidate["model"], candidate["group"]) == (entry["model"], entry["group"])
+                )
+                self.assertEqual(rule, self.env.ref(f"{MODULE}.{access['xmlid']}"), xmlid)
+
+    def group_of(self, entry):
+        """The ``res.groups`` record of a security entry (none for a global rule)."""
+        return (
+            self.env.ref(f"{MODULE}.{entry['group']}") if entry["group"] else self.env["res.groups"]
+        )

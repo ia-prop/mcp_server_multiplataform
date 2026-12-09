@@ -23,3 +23,24 @@ def max_api_key_duration_days(user):
     """
     groups_field = "all_group_ids" if "all_group_ids" in user._fields else "groups_id"
     return max(user[groups_field].mapped("api_key_duration")) or 1.0
+
+
+def get_config_parameter(env, key, default=False):
+    """Return the value stored for the system parameter ``key``, or ``default`` when unset.
+
+    Odoo 20 removed ``get_param`` and ``set_param`` from ``ir.config_parameter`` and replaced
+    them by typed accessors (``ir_config_parameter.py:66-129``); ``get_str`` answers the
+    stored text. Odoo 18 and 19 answer it through ``get_param`` (``:60``).
+    """
+    icp = env["ir.config_parameter"].sudo()
+    if ODOO_MAJOR >= 20:
+        return icp.get_str(key, default)
+    return icp.get_param(key, default)
+
+
+def set_config_parameter(env, key, value):
+    """Store ``value`` as the text of the system parameter ``key`` (see ``get_config_parameter``)."""
+    icp = env["ir.config_parameter"].sudo()
+    if ODOO_MAJOR >= 20:
+        return icp.set_str(key, value)
+    return icp.set_param(key, value)

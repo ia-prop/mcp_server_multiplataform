@@ -4,6 +4,7 @@
 import json
 from unittest.mock import patch
 
+from odoo.addons.mcp_server_multiplataform.models.mcp_compat import set_config_parameter
 from odoo.addons.mcp_server_multiplataform.tests.mcp_http_test_common import (
     CALL_URL,
     HEALTH_URL,
@@ -231,7 +232,7 @@ class TestMcpController(McpHttpTestCommon):
     # Operations
 
     def test_search_read_respects_the_limits(self):
-        self.env["ir.config_parameter"].sudo().set_param(MAX_LIMIT_PARAM, "5")
+        set_config_parameter(self.env, MAX_LIMIT_PARAM, "5")
         self.read_policy((PARTNER, "read"))
         domain = [("name", "like", "MCP HTTP partner")]
         request = {

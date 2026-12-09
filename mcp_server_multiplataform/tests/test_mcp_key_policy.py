@@ -27,8 +27,11 @@ class TestMcpKeyPolicy(McpTestCommon):
             .create(
                 {
                     "apikey_id": self.apikey_of(user, name).id,
+                    # A list, never a generator: on a new record the ORM of Odoo 20 reads the ids
+                    # of a SET command twice, so a generator would already be spent and link
+                    # no scope (``orm/fields_relational.py`` of 20.0-20261203).
                     "scope_ids": [
-                        Command.set(scope_ids for scope in scopes for scope_ids in scope.ids)
+                        Command.set([scope_id for scope in scopes for scope_id in scope.ids])
                     ],
                 }
             )

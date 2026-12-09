@@ -65,11 +65,14 @@ class TestMcpModuleInspect(TransactionCase):
         names = {field["name"] for field in module["key_fields"]}
         self.assertLessEqual(len(names), 12)
         self.assertNotIn("key", names)  # a field of our module, not of base
-        actions = {(action["model"], action["name"]) for action in result["actions"]}
+        actions = {(action["model"], action["name"]): action for action in result["actions"]}
         self.assertIn(("ir.module.module", "button_immediate_install"), actions)
-        self.assertIn(("ir.module.module", "button_uninstall_cancel"), actions)
-        uninstall = next(a for a in result["actions"] if a["name"] == "button_uninstall_cancel")
-        self.assertTrue(uninstall["confirmation_required"])
+        # present on the module form of Odoo 18, 19 and 20
+        self.assertIn(("ir.module.module", "button_immediate_upgrade"), actions)
+        # 18 only: its title holds a destructive verb, so the AI must confirm before calling it
+        uninstall_cancel = actions.get(("ir.module.module", "button_uninstall_cancel"))
+        if uninstall_cancel is not None:
+            self.assertTrue(uninstall_cancel["confirmation_required"])
         for action in result["actions"]:
             self.assertTrue(action["description"])
 

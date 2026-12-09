@@ -3,6 +3,9 @@
 # configuration models inherit from and sorts first. ``mcp_compat`` and ``mcp_exceptions``
 # hold no model but are imported by the executor and the controller. ``ir_module_module``
 # extends ``ir.module.module`` with the automatic description and imports ``mcp_module_description``.
+# ``mcp_security`` loads the access rights and record rules of the module with the security
+# model of the running version. ``res_groups`` files the MCP groups under their application on
+# every supported version.
 from . import (
     ir_module_module,
     mcp_abstract,
@@ -16,6 +19,8 @@ from . import (
     mcp_module_description,
     mcp_permission,
     mcp_scope,
+    mcp_security,
+    res_groups,
 )
 
 __all__ = [
@@ -28,8 +33,9 @@ __all__ = [
     "mcp_executor",
     "mcp_key_policy",
     "mcp_key_wizard",
-    "ir_module_module",
     "mcp_module_description",
     "mcp_permission",
     "mcp_scope",
+    "mcp_security",
+    "res_groups",
 ]
