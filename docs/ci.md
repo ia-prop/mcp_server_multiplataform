@@ -56,6 +56,17 @@ are only scanned as text. Rules:
    project; this repository is a clean-room implementation) or `OEEL` (no
    Enterprise-licensed code may be copied into it).
 
+## Odoo module tests
+
+The `odoo` job runs the Odoo test suite of `mcp_server_multiplataform` on Odoo 18, 19 and 20
+(`strategy.matrix.odoo`, `timeout-minutes: 25`, `permissions: contents: read`) through
+`tests/odoo/run_odoo_tests.sh <version>`: the script boots a `postgres:16` container and the
+`odoo:<version>` image on a dedicated Docker network, installs the module read-only mounted
+from `/mnt/extra-addons`, runs `--test-tags /mcp_server_multiplataform --stop-after-init`,
+removes its containers and network on exit and returns a non-zero code when a test fails.
+Locally the same command runs the three versions: 120 tests pass on Odoo 18 and 19, 196 on
+Odoo 20 (the 20 image is a nightly; its API keys carry a suffix, handled by the tests).
+
 ## Running the same checks locally
 
 ```bash
@@ -65,6 +76,7 @@ uv run ty check
 uv run odoo-mcp-multiplat validate-description examples/account.mcp.json examples/vet_appointment.mcp.json
 uv run odoo-mcp-multiplat check-odoo-module mcp_server_multiplataform
 uv build && uv run python -m zipfile -l dist/*.whl | grep "odoo_mcp_multiplat/schema/module-description-v1.json"
+tests/odoo/run_odoo_tests.sh 18   # and 19, 20
 ```
 
 If the project lives in a folder synced by a File Provider, export

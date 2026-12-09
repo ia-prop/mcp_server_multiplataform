@@ -12,7 +12,7 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 | --- | --- | --- |
 | `mcp_server_multiplataform/` | Odoo module: scoped API keys, permissions, action registry, audit log and the `/mcp_multiplat/call` JSON endpoint ([docs/odoo-core.md](docs/odoo-core.md)); invoice and EDI services are planned | LGPL-3 |
 | `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting, module-description schema | Apache-2.0 |
-| `docs/` | Documentation: [module self-description](docs/module-description.md), [CI and structural checks](docs/ci.md) | Apache-2.0 |
+| `docs/` | Documentation: [module self-description](docs/module-description.md), [Odoo core](docs/odoo-core.md), [MCP server](docs/server.md), [CI and structural checks](docs/ci.md) | Apache-2.0 |
 | `tests/` | Python package tests | Apache-2.0 |
 | `odd/tasks/` | Development feature documents | - |
 
@@ -20,7 +20,28 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 Fase 0 (foundation) done: repository skeleton, module self-description schema, CI. Fase 1 in
 progress: the Odoo core (scoped keys, permissions, actions, audit log and the
-`/mcp_multiplat/call` endpoint) is implemented and documented.
+`/mcp_multiplat/call` endpoint), module descriptions (curated, own and auto-discovered), the
+Python MCP server over stdio and the Odoo 18/19/20 test matrix are implemented and documented.
+Next: invoicing tools, e-invoicing adapters and the HTTP gateway.
+
+## MCP server
+
+The Python package `odoo-mcp-multiplat` exposes the Odoo module's endpoint to any MCP client
+(Claude Desktop, Claude Code, Cursor, VS Code, Gemini CLI, n8n...) as 13 tools, resources and
+a prompt. Install the Odoo module, create an API key with its MCP policy, then configure the
+client (see [docs/server.md](docs/server.md)):
+
+```json
+{
+  "mcpServers": {
+    "odoo": {
+      "command": "odoo-mcp-multiplat",
+      "args": ["serve"],
+      "env": { "ODOO_URL": "https://your-odoo.example.com", "ODOO_MCP_KEY": "your-key" }
+    }
+  }
+}
+```
 
 ## Odoo module
 
