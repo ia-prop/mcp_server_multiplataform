@@ -60,3 +60,20 @@ jobs:
         run: >
           uv run python -m zipfile -l dist/*.whl
           | grep "odoo_mcp_multiplat/schema/module-description-v1.json"
+
+  odoo:
+    name: Odoo module tests (Odoo ${{ matrix.odoo }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        odoo: ["18", "19", "20"]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Run the Odoo test suite in Docker
+        run: tests/odoo/run_odoo_tests.sh ${{ matrix.odoo }}
