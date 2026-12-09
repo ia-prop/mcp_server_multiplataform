@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
+import odoo_mcp_multiplat.__main__ as cli
 from odoo_mcp_multiplat import __version__
 from odoo_mcp_multiplat.__main__ import main
+from odoo_mcp_multiplat.odoo_client import OdooMcpClient
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent / "examples"
 ACCOUNT = EXAMPLES_DIR / "account.mcp.json"
@@ -122,3 +126,128 @@ def test_check_odoo_module_reports_problems_and_exits_one(
     assert lines[0] == f"OK {valid}"
     assert lines[1] == f"ERROR {broken}"
     assert lines[2:] == ["  - __init__.py: file not found"]
+
+
+# --- serve ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def clean_environment(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """Remove the server settings and the stdio runner so ``serve`` cannot reach anything."""
+    for name in ("ODOO_URL", "ODOO_MCP_KEY", "ODOO_API_KEY", "ODOO_MCP_TIMEOUT"):
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_help_lists_the_serve_command(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([]) == 0
+    assert "serve" in capsys.readouterr().out
+
+    with pytest.raises(SystemExit) as excinfo:
+        main(["serve", "--help"])
+
+    assert excinfo.value.code == 0
+    out = capsys.readouterr().out
+    assert "--transport {stdio}" in out
+    assert "--health-check" in out
+
+
+def test_serve_without_settings_exits_two(
+    clean_environment: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["serve"]) == 2
+
+    err = capsys.readouterr().err
+    assert "ODOO_URL" in err
+    assert "ODOO_MCP_KEY" in err
+
+
+def test_serve_rejects_an_unknown_transport(clean_environment: pytest.MonkeyPatch) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        main(["serve", "--transport", "streamable-http"])
+
+    assert excinfo.value.code == 2
+
+
+def test_serve_checks_health_and_runs_the_server_over_stdio(
+    clean_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    seen: list[httpx.Request] = []
+    run: list[tuple[Any, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "ok", "module": "mcp_server_multiplataform"})
+
+    def fake_run_server(server: Any, transport: str) -> None:
+        run.append((server, transport))
+
+    monkeypatch.setattr(
+        cli,
+        "OdooMcpClient",
+        lambda settings: OdooMcpClient(settings, transport=httpx.MockTransport(handler)),
+    )
+    monkeypatch.setattr(cli, "run_server", fake_run_server)
+
+    assert main(["serve", "--health-check"]) == 0
+
+    (request,) = seen
+    assert request.method == "GET"
+    assert str(request.url) == "https://odoo.example.com/mcp_multiplat/health"
+    (server, transport) = run[0]
+    assert transport == "stdio"
+    assert server.name == "odoo-mcp-multiplat"
+    assert capsys.readouterr().err == ""
+
+
+def test_serve_exits_three_when_the_health_check_fails(
+    clean_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    run: list[Any] = []
+    monkeypatch.setattr(
+        cli,
+        "OdooMcpClient",
+        lambda settings: OdooMcpClient(
+            settings,
+            transport=httpx.MockTransport(lambda request: httpx.Response(503, text="down")),
+        ),
+    )
+    monkeypatch.setattr(cli, "run_server", lambda server, transport: run.append(server))
+
+    assert main(["serve", "--health-check"]) == 3
+
+    err = capsys.readouterr().err
+    assert "health" in err.lower()
+    assert "503" in err
+    assert "sk-live" not in err
+    assert run == []
+
+
+def test_serve_without_health_check_starts_without_a_request(
+    clean_environment: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    seen: list[httpx.Request] = []
+    run: list[str] = []
+    monkeypatch.setattr(
+        cli,
+        "OdooMcpClient",
+        lambda settings: OdooMcpClient(
+            settings,
+            transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+        ),
+    )
+    monkeypatch.setattr(cli, "run_server", lambda server, transport: run.append(transport))
+
+    assert main(["serve"]) == 0
+    assert run == ["stdio"]
+    assert seen == []

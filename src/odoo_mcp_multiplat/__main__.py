@@ -1,6 +1,10 @@
 """Command-line entry point of ``odoo-mcp-multiplat``.
 
 Commands:
+    serve [--transport stdio] [--health-check]
+        run the MCP server over stdio (reads ODOO_URL and ODOO_MCP_KEY, see config.py);
+        exit 2 when the configuration is missing or invalid, 3 when --health-check
+        finds the Odoo module unreachable, 0 when the server stops
     validate-description MCP_JSON [MCP_JSON ...]
         validate Odoo module description files (static/description/mcp.json);
         exit 0 when every file is valid, 1 otherwise
@@ -13,9 +17,15 @@ Commands:
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
+from mcp.server.mcpserver import MCPServer
+
 from . import __version__, module_description, odoo_structure
+from .config import ConfigError, Settings
+from .odoo_client import OdooMcpClient, OdooMcpError
+from .server import build_server
 
 PROG = "odoo-mcp-multiplat"
 
@@ -31,6 +41,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
+    serve_parser = commands.add_parser(
+        "serve",
+        help="run the MCP server (stdio)",
+        description=(
+            "Run the MCP server over stdio for an AI client. The Odoo server and the API "
+            "key come from ODOO_URL and ODOO_MCP_KEY (or ODOO_API_KEY). Exit codes: 0 when "
+            "the server stops, 2 when the configuration is missing or invalid, 3 when the "
+            "health check fails."
+        ),
+    )
+    serve_parser.add_argument(
+        "--transport",
+        choices=["stdio"],
+        default="stdio",
+        help="transport of the MCP server (only stdio for now; default: stdio)",
+    )
+    serve_parser.add_argument(
+        "--health-check",
+        action="store_true",
+        help="call the health endpoint of the Odoo module first and exit 3 when it fails",
+    )
     validate = commands.add_parser(
         "validate-description",
         help="validate Odoo module description files (static/description/mcp.json)",
@@ -58,11 +89,43 @@ def main(argv: list[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
+    if args.command == "serve":
+        return serve(args.transport, health_check=args.health_check)
     if args.command == "validate-description":
         return validate_descriptions(args.paths)
     if args.command == "check-odoo-module":
         return check_modules(args.paths)
     parser.error(f"unknown command {args.command!r}")
+
+
+def run_server(server: MCPServer, transport: str) -> None:
+    """Run ``server`` until the client disconnects (blocking); replaced by the tests."""
+    if transport == "stdio":
+        server.run("stdio")
+
+
+def serve(transport: str = "stdio", *, health_check: bool = False) -> int:
+    """Run the MCP server; return the exit code (see the module docstring)."""
+    try:
+        settings = Settings.from_env()
+    except ConfigError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 2
+
+    client = OdooMcpClient(settings)
+    try:
+        if health_check:
+            try:
+                client.health()
+            except OdooMcpError as exc:
+                print(f"{PROG}: the health check failed: {exc}", file=sys.stderr)
+                return 3
+        server = build_server(settings, client)
+    except BaseException:
+        client.close()
+        raise
+    run_server(server, transport)
+    return 0
 
 
 def validate_descriptions(paths: list[Path]) -> int:
