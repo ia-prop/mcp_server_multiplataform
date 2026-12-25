@@ -55,21 +55,27 @@ class McpHttpTestCommon(HttpCase, McpTestCommon):
         )
 
     def mcp_key_policy(self, user, scopes, permissions=(), name=KEY_NAME):
-        """Attach a policy with ``scopes`` to the key ``name`` of ``user`` and return it.
+        """Attach or update a policy with ``scopes`` to the key ``name`` of ``user`` and return it.
 
         ``permissions`` lists ``(model, operation)`` or ``(model, "action", action_name)``
         lines created for that policy only.
         """
-        policy = (
-            self.env["mcp.key.policy"]
-            .sudo()
-            .create(
-                {
-                    "apikey_id": self.apikey_of(user, name).id,
-                    "scope_ids": [Command.set([sid for scope in scopes for sid in scope.ids])],
-                }
+        apikey = self.apikey_of(user, name)
+        policy = self.env["mcp.key.policy"].sudo().search([("apikey_id", "=", apikey.id)], limit=1)
+        scope_cmd = [Command.set([sid for scope in scopes for sid in scope.ids])]
+        if policy:
+            policy.write({"scope_ids": scope_cmd})
+        else:
+            policy = (
+                self.env["mcp.key.policy"]
+                .sudo()
+                .create(
+                    {
+                        "apikey_id": apikey.id,
+                        "scope_ids": scope_cmd,
+                    }
+                )
             )
-        )
         for permission in permissions:
             self.permission_line(*permission, policy=policy)
         return policy

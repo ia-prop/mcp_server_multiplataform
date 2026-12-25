@@ -57,6 +57,11 @@ OPERATION_SCOPES = {
     "invoice_register_payment": "billing",
     "invoice_reverse": "billing",
     "invoice_send": "billing",
+    "invoice_edi_supported": "read",
+    "invoice_edi_status": "read",
+    "invoice_edi_download": "read",
+    "invoice_edi_send": "billing",
+    "invoice_edi_cancel": "billing",
 }
 # Operations on the installed modules and their descriptions: the scope of the key is the
 # only gate, there is no model and no permission line. The three that take a ``module``
@@ -81,6 +86,16 @@ INVOICE_OPERATIONS = frozenset(
         "invoice_register_payment",
         "invoice_reverse",
         "invoice_send",
+    }
+)
+# Multi-country electronic invoicing operations handled by ``mcp.edi.service``.
+EDI_OPERATIONS = frozenset(
+    {
+        "invoice_edi_supported",
+        "invoice_edi_status",
+        "invoice_edi_download",
+        "invoice_edi_send",
+        "invoice_edi_cancel",
     }
 )
 # ``mcp.action.source`` of an action registered from a description; its registry name is
@@ -213,6 +228,10 @@ PARAMETER_TYPES = (
     ("ref", _is_str, "a string"),
     ("reason", _is_str, "a string"),
     ("date", _is_str, "a string"),
+    ("cancellation_type", _is_str, "a string"),
+    ("replacement_uuid", _is_str, "a string"),
+    ("file_format", _is_str, "a string"),
+    ("adapter", _is_str, "a string"),
 )
 
 
@@ -341,6 +360,10 @@ class McpExecutor(models.AbstractModel):
             info["model"] = "account.move"
             info["res_id"] = payload.get("invoice_id")
             scope_code = OPERATION_SCOPES[operation]
+        elif operation in EDI_OPERATIONS:
+            info["model"] = "account.move" if operation != "invoice_edi_supported" else None
+            info["res_id"] = payload.get("invoice_id")
+            scope_code = OPERATION_SCOPES[operation]
         else:
             # A module operation audits the module it works on in place of a model.
             info["model"] = payload.get("module" if operation in MODULE_OPERATIONS else "model")
@@ -359,7 +382,11 @@ class McpExecutor(models.AbstractModel):
                 return cached
         # Every operation runs as the user of the key, never with the rights of the request.
         env = self.env(user=policy.user_id.id, su=False)
-        if operation in MODULE_OPERATIONS or operation in INVOICE_OPERATIONS:
+        if (
+            operation in MODULE_OPERATIONS
+            or operation in INVOICE_OPERATIONS
+            or operation in EDI_OPERATIONS
+        ):
             # Structural metadata and service operations: no model, no permission line.
             target = env
         else:
@@ -377,6 +404,8 @@ class McpExecutor(models.AbstractModel):
                     result = self._call_action(target, action, payload, info)
                 elif operation in INVOICE_OPERATIONS:
                     result = self._run_invoice(target, operation, payload, info)
+                elif operation in EDI_OPERATIONS:
+                    result = self._run_edi(target, operation, payload, info)
                 else:
                     result = getattr(self, f"_{operation}")(target, payload, info)
                 if payload.get("idempotency_key") and not payload.get("dry_run"):
@@ -647,6 +676,33 @@ class McpExecutor(models.AbstractModel):
                 subject=payload.get("subject"),
             )
         raise McpError("invalid_request", f"Unknown invoice operation {operation!r}.", 400)
+
+    # Electronic invoicing (EDI) operations
+
+    def _run_edi(self, env, operation, payload, info):
+        """Dispatch an electronic invoicing operation to ``mcp.edi.service``."""
+        service = self.env["mcp.edi.service"]
+        if operation == "invoice_edi_supported":
+            return service.invoice_edi_supported(env)
+        if operation == "invoice_edi_status":
+            return service.invoice_edi_status(env, payload.get("invoice_id"))
+        if operation == "invoice_edi_download":
+            return service.invoice_edi_download(
+                env, payload.get("invoice_id"), file_format=payload.get("file_format", "xml")
+            )
+        if operation == "invoice_edi_send":
+            return service.invoice_edi_send(
+                env, payload.get("invoice_id"), adapter=payload.get("adapter")
+            )
+        if operation == "invoice_edi_cancel":
+            return service.invoice_edi_cancel(
+                env,
+                invoice_id=payload.get("invoice_id"),
+                reason=payload.get("reason"),
+                cancellation_type=payload.get("cancellation_type"),
+                replacement_uuid=payload.get("replacement_uuid"),
+            )
+        raise McpError("invalid_request", f"Unknown EDI operation {operation!r}.", 400)
 
     # Modules and their descriptions
 
