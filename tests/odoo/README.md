@@ -16,7 +16,7 @@ Any extra argument is passed to `odoo` after the defaults, so it overrides them.
 
 1. Creates the Docker network `mcp-odoo-test` and starts `postgres:16` as `mcp-odoo-pg`
    (user, password and a fresh database named `test`).
-2. Runs `odoo -d test -i mcp_server_multiplataform --test-enable
+2. Runs `odoo -d test -i mcp_server_multiplataform,account --test-enable
    --test-tags /mcp_server_multiplataform --stop-after-init --log-level=test` with the module
    mounted read-only in `/mnt/extra-addons`.
 3. Removes both containers on exit.

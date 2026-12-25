@@ -536,7 +536,7 @@ class TestMcpModuleOperations(McpHttpTestCommon):
                 "actions": 0,
             },
         )
-        self.assertNotIn("account", names)  # curated here, but not installed in this database
+        self.assertNotIn("sale", names)  # not installed in this database
         # the query is a case-insensitive substring of the name or the short description
         status, body = self.call({"operation": "modules_list", "query": "MCP"})
         narrowed = self.module_names(body)
@@ -560,7 +560,7 @@ class TestMcpModuleOperations(McpHttpTestCommon):
 
     def test_module_describe_unknown_or_not_installed_module_is_not_found(self):
         self.read_policy()
-        for module in ("account", "no_such_module"):
+        for module in ("sale", "no_such_module"):
             with self.subTest(module=module):
                 status, body = self.call({"operation": "module_describe", "module": module})
                 self.assertEqual(status, 404)
@@ -631,7 +631,7 @@ class TestMcpModuleOperations(McpHttpTestCommon):
         self.assertEqual(result["draft"]["schema_version"], 1)
         self.assertIn("static/description/mcp.json", result["hint"])
         self.assertIn("odoo-mcp-multiplat validate-description", result["hint"])
-        status, body = self.call({"operation": "description_draft", "module": "account"})
+        status, body = self.call({"operation": "description_draft", "module": "sale"})
         self.assertEqual(status, 404)
         self.assertError(status, body, "not_found")
 
@@ -699,7 +699,7 @@ class TestMcpModuleOperations(McpHttpTestCommon):
 
     def test_register_actions_from_description_not_installed_module_is_not_found(self):
         key = self.admin_key()
-        payload = {"operation": "register_actions_from_description", "module": "account"}
+        payload = {"operation": "register_actions_from_description", "module": "sale"}
         status, body = self.call(payload, key=key)
         self.assertEqual(status, 404)
         self.assertError(status, body, "not_found")

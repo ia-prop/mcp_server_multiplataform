@@ -49,6 +49,14 @@ OPERATION_SCOPES = {
     "capability_find": "read",
     "description_draft": "admin",
     "register_actions_from_description": "admin",
+    "invoice_create_draft": "billing",
+    "invoice_review": "read",
+    "invoice_status": "read",
+    "invoice_pdf": "read",
+    "invoice_post": "billing",
+    "invoice_register_payment": "billing",
+    "invoice_reverse": "billing",
+    "invoice_send": "billing",
 }
 # Operations on the installed modules and their descriptions: the scope of the key is the
 # only gate, there is no model and no permission line. The three that take a ``module``
@@ -60,6 +68,19 @@ MODULE_OPERATIONS = frozenset(
         "capability_find",
         "description_draft",
         "register_actions_from_description",
+    }
+)
+# Invoice lifecycle operations handled by ``mcp.invoice.service``.
+INVOICE_OPERATIONS = frozenset(
+    {
+        "invoice_create_draft",
+        "invoice_review",
+        "invoice_status",
+        "invoice_pdf",
+        "invoice_post",
+        "invoice_register_payment",
+        "invoice_reverse",
+        "invoice_send",
     }
 )
 # ``mcp.action.source`` of an action registered from a description; its registry name is
@@ -153,6 +174,11 @@ def _is_uint(value):
     return _int_or_none(value) is not None and value >= 0
 
 
+def _is_number(value):
+    """Return whether ``value`` is an int or float, but not a bool."""
+    return not isinstance(value, bool) and isinstance(value, (int, float))
+
+
 # Optional parameter -> (type or callable check, description used in the error message).
 PARAMETER_TYPES = (
     ("model", _is_str, "a model name"),
@@ -168,6 +194,25 @@ PARAMETER_TYPES = (
     ("module", _is_str, "a module name"),
     ("query", _is_str, "a string"),
     ("overwrite", _is_bool, "a boolean"),
+    ("invoice_id", _is_uint, "a positive integer"),
+    ("move_type", _is_str, "a string"),
+    ("partner_id", _is_uint, "a positive integer"),
+    ("invoice_date", _is_str, "a string"),
+    ("invoice_date_due", _is_str, "a string"),
+    ("lines", list, "a list"),
+    ("dry_run", _is_bool, "a boolean"),
+    ("confirmed", _is_bool, "a boolean"),
+    ("idempotency_key", _is_str, "a string"),
+    ("email_to", _is_str, "a string"),
+    ("subject", _is_str, "a string"),
+    ("payment_date", _is_str, "a string"),
+    ("memo", _is_str, "a string"),
+    ("amount", _is_number, "a number"),
+    ("journal_id", _is_uint, "a positive integer"),
+    ("currency_id", _is_uint, "a positive integer"),
+    ("ref", _is_str, "a string"),
+    ("reason", _is_str, "a string"),
+    ("date", _is_str, "a string"),
 )
 
 
@@ -292,6 +337,10 @@ class McpExecutor(models.AbstractModel):
             info["action_name"] = action.name
             info["model"] = action.model
             scope_code = action.scope_id.code
+        elif operation in INVOICE_OPERATIONS:
+            info["model"] = "account.move"
+            info["res_id"] = payload.get("invoice_id")
+            scope_code = OPERATION_SCOPES[operation]
         else:
             # A module operation audits the module it works on in place of a model.
             info["model"] = payload.get("module" if operation in MODULE_OPERATIONS else "model")
@@ -299,10 +348,19 @@ class McpExecutor(models.AbstractModel):
         self._check_scope(policy, scope_code)
         if operation == "capabilities":
             return self._capabilities(policy)
+        if payload.get("idempotency_key"):
+            cached = self.env["mcp.idempotency.record"].get_result(
+                payload["idempotency_key"], policy.user_id.id, operation
+            )
+            if cached is not None:
+                info["res_id"] = (
+                    cached.get("id") or cached.get("invoice_id") or cached.get("credit_note_id")
+                )
+                return cached
         # Every operation runs as the user of the key, never with the rights of the request.
         env = self.env(user=policy.user_id.id, su=False)
-        if operation in MODULE_OPERATIONS:
-            # Structural metadata and configuration: no model, no permission line.
+        if operation in MODULE_OPERATIONS or operation in INVOICE_OPERATIONS:
+            # Structural metadata and service operations: no model, no permission line.
             target = env
         else:
             model_name = info["model"]
@@ -316,8 +374,21 @@ class McpExecutor(models.AbstractModel):
             # A savepoint keeps the cursor usable for the audit entry after a database error.
             with self.env.cr.savepoint():
                 if operation == "call_action":
-                    return self._call_action(target, action, payload, info)
-                return getattr(self, f"_{operation}")(target, payload, info)
+                    result = self._call_action(target, action, payload, info)
+                elif operation in INVOICE_OPERATIONS:
+                    result = self._run_invoice(target, operation, payload, info)
+                else:
+                    result = getattr(self, f"_{operation}")(target, payload, info)
+                if payload.get("idempotency_key") and not payload.get("dry_run"):
+                    self.env["mcp.idempotency.record"].store_result(
+                        payload["idempotency_key"],
+                        policy.user_id.id,
+                        operation,
+                        result,
+                        model=info.get("model"),
+                        res_id=info.get("res_id"),
+                    )
+                return result
         except McpError:
             raise
         except AccessError as exc:
@@ -513,6 +584,69 @@ class McpExecutor(models.AbstractModel):
         records = model.browse(ids).exists()
         result = getattr(records, method_name)(**kwargs)
         return {"result": self._jsonable(result), "ids": records.ids}
+
+    # Invoice operations
+
+    def _run_invoice(self, env, operation, payload, info):
+        """Dispatch an invoice lifecycle operation to ``mcp.invoice.service``."""
+        service = self.env["mcp.invoice.service"]
+        if operation == "invoice_create_draft":
+            result = service.invoice_create_draft(
+                env,
+                partner_id=payload.get("partner_id"),
+                move_type=payload.get("move_type", "out_invoice"),
+                invoice_date=payload.get("invoice_date"),
+                invoice_date_due=payload.get("invoice_date_due"),
+                lines=payload.get("lines"),
+                currency_id=payload.get("currency_id"),
+                ref=payload.get("ref"),
+                journal_id=payload.get("journal_id"),
+            )
+            info["res_id"] = result["id"]
+            return result
+        if operation == "invoice_review":
+            return service.invoice_review(env, payload.get("invoice_id"))
+        if operation == "invoice_post":
+            result = service.invoice_post(
+                env,
+                payload.get("invoice_id"),
+                dry_run=payload.get("dry_run", False),
+                confirmed=payload.get("confirmed", False),
+            )
+            if not payload.get("dry_run"):
+                info["res_id"] = result.get("id")
+            return result
+        if operation == "invoice_status":
+            return service.invoice_status(env, payload.get("invoice_id"))
+        if operation == "invoice_pdf":
+            return service.invoice_pdf(env, payload.get("invoice_id"))
+        if operation == "invoice_register_payment":
+            return service.invoice_register_payment(
+                env,
+                invoice_id=payload.get("invoice_id"),
+                amount=payload.get("amount"),
+                journal_id=payload.get("journal_id"),
+                payment_date=payload.get("payment_date"),
+                memo=payload.get("memo"),
+            )
+        if operation == "invoice_reverse":
+            result = service.invoice_reverse(
+                env,
+                invoice_id=payload.get("invoice_id"),
+                reason=payload.get("reason"),
+                date=payload.get("date"),
+                journal_id=payload.get("journal_id"),
+            )
+            info["res_id"] = result.get("credit_note_id")
+            return result
+        if operation == "invoice_send":
+            return service.invoice_send(
+                env,
+                invoice_id=payload.get("invoice_id"),
+                email_to=payload.get("email_to"),
+                subject=payload.get("subject"),
+            )
+        raise McpError("invalid_request", f"Unknown invoice operation {operation!r}.", 400)
 
     # Modules and their descriptions
 

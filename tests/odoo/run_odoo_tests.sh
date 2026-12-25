@@ -21,5 +21,5 @@ fi
 docker run --rm --name mcp-odoo-run --network mcp-odoo-test \
   -v "$MODULE_DIR:/mnt/extra-addons/mcp_server_multiplataform:ro" \
   -e HOST=mcp-odoo-pg -e USER=odoo -e PASSWORD=odoo -e PGDATABASE=test \
-  odoo:"$VERSION" -d test -i mcp_server_multiplataform --test-enable --test-tags /mcp_server_multiplataform \
+  odoo:"$VERSION" -d test -i mcp_server_multiplataform,account --test-enable --test-tags /mcp_server_multiplataform \
   --stop-after-init --log-level=test "$@"

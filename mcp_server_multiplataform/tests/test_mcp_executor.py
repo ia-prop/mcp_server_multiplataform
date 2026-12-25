@@ -57,7 +57,7 @@ class TestMcpExecutor(McpTestCommon):
             self.dispatch(payload)
         except McpError as error:
             return error
-        self.fail(f"{payload} did not fail")
+        raise AssertionError(f"{payload} did not fail")
 
     def audit_entry(self):
         """Return the single audit entry of the last dispatch."""
@@ -280,7 +280,7 @@ class TestMcpExecutor(McpTestCommon):
             self.executor.dispatch(policy, payload, request_id=self.request_id)
         except McpError as error:
             return error
-        self.fail(f"{payload} did not fail")
+        raise AssertionError(f"{payload} did not fail")
 
     def install_fake(self, name, shortdesc=None):
         """Mark the listed module ``name`` as installed (nothing is really installed)."""
@@ -550,15 +550,32 @@ class TestMcpExecutor(McpTestCommon):
         self.assertEqual(self.audit_entry().error_code, "invalid_request")
 
     def test_register_actions_from_description_skips_the_actions_of_unregistered_models(self):
-        # account is marked installed but its models are not loaded: nothing is registered
+        # A module whose declared model is not in ir.model: actions are skipped with an invalid entry
         policy = self.admin_policy()
-        self.install_fake("account")
-        result = self.executor.dispatch(
-            policy,
-            {"operation": "register_actions_from_description", "module": "account"},
-            request_id=uuid.uuid4().hex,
-        )
+        self.install_fake("fake_unregistered_module")
+        fake_desc = {
+            "module": "fake_unregistered_module",
+            "source": "own",
+            "errors": [],
+            "description": {
+                "actions": [
+                    {"name": "post", "method": "action_post", "model": "fake.unregistered.model"}
+                ]
+            },
+        }
+        reader = type(self.env["mcp.module.description"])
+        with patch.object(reader, "for_module", return_value=fake_desc):
+            result = self.executor.dispatch(
+                policy,
+                {
+                    "operation": "register_actions_from_description",
+                    "module": "fake_unregistered_module",
+                },
+                request_id=uuid.uuid4().hex,
+            )
         self.assertEqual(result["created"], [])
-        self.assertEqual(len(result["invalid"]), 5)
-        self.assertTrue(all("account." in item["reason"] for item in result["invalid"]))
-        self.assertFalse(self.env["mcp.action"].sudo().search([("name", "=like", "account_%")]))
+        self.assertEqual(len(result["invalid"]), 1)
+        self.assertIn("fake.unregistered.model", result["invalid"][0]["reason"])
+        self.assertFalse(
+            self.env["mcp.action"].sudo().search([("name", "=like", "fake_unregistered_module_%")])
+        )
