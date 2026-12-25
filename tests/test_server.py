@@ -135,8 +135,10 @@ async def test_every_tool_is_listed_with_its_annotations_and_a_schema() -> None:
         assert tool.output_schema is not None, name
         assert tool.output_schema["type"] == "object", name
         assert tool.annotations is not None, name
-        # a registered action may send emails or submit e-invoices: it reaches outside Odoo
-        assert tool.annotations.open_world_hint is (name == "odoo_call_action"), name
+        # a registered action or invoice_send may send emails or submit e-invoices: it reaches outside Odoo
+        assert tool.annotations.open_world_hint is (
+            name in ("odoo_call_action", "odoo_invoice_send")
+        ), name
     for name in READ_ONLY_TOOLS:
         assert annotations_of(tools, name).read_only_hint is True, name
         assert annotations_of(tools, name).idempotent_hint is True, name
@@ -209,14 +211,21 @@ async def test_resources_are_listed_and_read() -> None:
         resources = {
             str(resource.uri): resource for resource in (await mcp.list_resources()).resources
         }
-        (template,) = (await mcp.list_resource_templates()).resource_templates
+        templates = {
+            str(template.uri_template): template
+            for template in (await mcp.list_resource_templates()).resource_templates
+        }
         modules = (await mcp.read_resource("odoo://modules")).contents[0]
         module = (await mcp.read_resource("odoo://module/account")).contents[0]
 
     assert set(resources) == {"odoo://capabilities", "odoo://modules"}
     assert all(resource.description for resource in resources.values())
-    assert str(template.uri_template) == "odoo://module/{name}"
-    assert template.description
+    assert set(templates) == {
+        "odoo://module/{name}",
+        "odoo://invoice/{id}",
+        "odoo://invoice/{id}/pdf",
+    }
+    assert all(template.description for template in templates.values())
     assert json.loads(text_of(modules)) == {"modules": MODULES}
     assert modules.mime_type == "application/json"
     assert json.loads(text_of(module))["description"] == DESCRIPTION
@@ -239,11 +248,14 @@ async def test_the_prompt_embeds_the_description_and_the_working_rules() -> None
     server, _client = build()
 
     async with Client(server) as mcp:
-        (prompt,) = (await mcp.list_prompts()).prompts
+        prompts = {prompt.name: prompt for prompt in (await mcp.list_prompts()).prompts}
         result = await mcp.get_prompt("odoo_module_guide", {"module": "account"})
+        inv_result = await mcp.get_prompt("odoo_invoice_issue_guide")
 
-    assert prompt.name == "odoo_module_guide"
-    assert prompt.description
+    assert "odoo_module_guide" in prompts
+    assert "odoo_invoice_issue_guide" in prompts
+    assert len(inv_result.messages) == 1
+    assert "odoo_invoice_post" in text_of(inv_result.messages[0].content)
     assert len(result.messages) >= 2
     text = "\n".join(text_of(message.content) for message in result.messages)
     assert DESCRIPTION["summary"] in text

@@ -407,4 +407,39 @@ def summarize_result(operation: str, result: Any) -> str:
         return text + "\n" + render_description(result.get("draft") or {})
     if operation == "module_describe":
         return _render_module_describe(result)
+    if operation == "invoice_create_draft":
+        return f"Draft invoice #{result.get('id')} ({result.get('name') or '/'}) created for partner #{result.get('partner_id')}: amount untaxed {result.get('amount_untaxed', 0.0)}, total {result.get('amount_total', 0.0)} ({result.get('lines_count', 0)} lines)."
+    if operation == "invoice_review":
+        status_text = "CAN POST" if result.get("can_post") else "CANNOT POST"
+        lines = [
+            f"Invoice #{result.get('invoice_id')} ({result.get('name') or '/'}): {status_text} (state: {result.get('state')})"
+        ]
+        if result.get("blocking_issues"):
+            lines.append("Blocking issues: " + "; ".join(result["blocking_issues"]))
+        if result.get("warnings"):
+            lines.append("Warnings: " + "; ".join(result["warnings"]))
+        totals = result.get("totals") or {}
+        lines.append(
+            f"Totals: untaxed {totals.get('amount_untaxed', 0.0)}, tax {totals.get('amount_tax', 0.0)}, total {totals.get('amount_total', 0.0)}"
+        )
+        return "\n".join(lines)
+    if operation == "invoice_post":
+        if result.get("dry_run"):
+            return f"Simulation: Invoice #{result.get('invoice_id')} would be posted successfully."
+        return f"Invoice #{result.get('id')} posted as '{result.get('name')}'. Total: {result.get('amount_total', 0.0)}, residual: {result.get('amount_residual', 0.0)}."
+    if operation == "invoice_status":
+        return (
+            f"Invoice #{result.get('id')} ({result.get('name')}): "
+            f"state={result.get('state')}, payment_state={result.get('payment_state')}, "
+            f"total={result.get('amount_total', 0.0)}, residual={result.get('amount_residual', 0.0)}, "
+            f"PDF available={result.get('has_pdf')}."
+        )
+    if operation == "invoice_pdf":
+        return f"Invoice #{result.get('invoice_id')} PDF '{result.get('filename')}' ({result.get('file_size')} bytes)."
+    if operation == "invoice_send":
+        return f"Invoice #{result.get('invoice_id')} sent to {result.get('email_to') or 'customer'} (message #{result.get('message_id')})."
+    if operation == "invoice_register_payment":
+        return f"Payment registered for invoice #{result.get('invoice_id')}: payment_state={result.get('payment_state')}, residual={result.get('amount_residual', 0.0)}."
+    if operation == "invoice_reverse":
+        return f"Credit note #{result.get('credit_note_id')} ({result.get('name')}) created for invoice #{result.get('reversed_move_id')}."
     return _pretty_json(result)

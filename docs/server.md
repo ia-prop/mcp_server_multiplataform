@@ -103,6 +103,14 @@ for every tool.
 | `odoo_call_action` | `call_action` | destructive | the action's scope, and an `action` line on its model | Run a registered action (a business method) on records. |
 | `odoo_description_draft` | `description_draft` | read-only | `admin` | The auto-generated description of a module as a draft; writes nothing. |
 | `odoo_register_actions` | `register_actions_from_description` | destructive | `admin` | Register the actions of a description as `<module>_<action>`. |
+| `odoo_invoice_create_draft` | `invoice_create_draft` | additive | `billing` | Create a customer invoice or vendor bill in draft with partner, dates, lines. |
+| `odoo_invoice_review` | `invoice_review` | read-only | `read` | Pre-posting checklist: partner data, VAT, lines, taxes, duplicates check. |
+| `odoo_invoice_post` | `invoice_post` | destructive | `billing` | Validate/post an invoice; assigns sequence number; supports `dry_run=True`. |
+| `odoo_invoice_status` | `invoice_status` | read-only | `read` | Full status: state, payment_state, amounts, PDF available, payments. |
+| `odoo_invoice_pdf` | `invoice_pdf` | read-only | `read` | Render and download official QWeb PDF document as base64. |
+| `odoo_invoice_send` | `invoice_send` | destructive-open | `billing` | Send invoice by email with PDF attached to customer. |
+| `odoo_invoice_register_payment` | `invoice_register_payment` | destructive | `billing` | Register payment on posted invoice (amount, journal, date, memo). |
+| `odoo_invoice_reverse` | `invoice_reverse` | destructive | `billing` | Create a credit note / reversal for a posted invoice. |
 
 ### The confirmation flow of `odoo_call_action`
 
@@ -123,20 +131,19 @@ ran in between. `confirmed` is sent to the endpoint only when it is true: `false
 omitted value both mean a first, unconfirmed call. The instructions of the server and the
 prompt say: never confirm on your own.
 
-## Resources and prompt
+## Resources and prompts
 
-The resources `odoo://capabilities` (`capabilities`) and `odoo://modules` (`modules_list`)
-and the template `odoo://module/{name}` (`module_describe` on the installed module `name`)
-answer the indented JSON of their operation (`application/json`); a `not_found` of the
+The resources `odoo://capabilities` (`capabilities`) and `odoo://modules` (`modules_list`),
+and the templates `odoo://module/{name}` (`module_describe` on the installed module `name`),
+`odoo://invoice/{id}` (`invoice_status` of invoice `id`) and `odoo://invoice/{id}/pdf` (`invoice_pdf`
+of invoice `id`) answer the indented JSON of their operation (`application/json`); a `not_found` of the
 endpoint surfaces as a resource-not-found error, any other `OdooMcpError` as a resource
 error carrying the message (never the key).
 
-The prompt `odoo_module_guide(module)` (`prompts.py`) returns two user messages: the
-description of the module as `formatting.py` renders it (with its registered actions and
-any error of the description), then the rules to work on it: read first, change records
-only when the user asked, confirm flagged actions, and treat `[403 scope_required]` and
-`[403 permission_denied]` as a limit of the key. The same rules are in the `instructions`
-of the server.
+The prompts:
+- `odoo_module_guide(module)`: returns two user messages with the module description and working rules.
+- `odoo_invoice_issue_guide()`: returns the step-by-step workflow for creating, reviewing, validating,
+  sending, paying and reversing invoices in Odoo.
 
 ## How results are rendered
 

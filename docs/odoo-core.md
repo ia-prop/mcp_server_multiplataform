@@ -101,6 +101,14 @@ look the module up (`not_found` when it is unknown or not installed) and run.
 | `capability_find` | `read` | none | `query`, `limit` (10, capped at `max_limit`) | `matches`: `module`, `score`, `summary`, `source`, `matched` |
 | `description_draft` | `admin` | none | `module` | `module`, `draft`, `hint` |
 | `register_actions_from_description` | `admin` | none | `module`, `overwrite` (`false`) | `created`, `updated`, `skipped`, `invalid` (`name`, `reason`) |
+| `invoice_create_draft` | `billing` | none | `partner_id`, `move_type` (`out_invoice`), `lines`, `invoice_date`, `invoice_date_due`, `ref` | `id`, `name`, `amount_untaxed`, `amount_total`, `lines_count` |
+| `invoice_review` | `read` | none | `invoice_id` | `invoice_id`, `name`, `state`, `can_post`, `blocking_issues`, `warnings`, `checks`, `totals` |
+| `invoice_post` | `billing` | none | `invoice_id`, `dry_run` (`false`), `idempotency_key` | `id`, `name`, `state`, `amount_total`, `amount_residual` |
+| `invoice_status` | `read` | none | `invoice_id` | `id`, `name`, `state`, `payment_state`, `amount_total`, `has_pdf`, `payment_ids` |
+| `invoice_pdf` | `read` | none | `invoice_id` | `invoice_id`, `name`, `filename`, `content_base64`, `file_size` |
+| `invoice_send` | `billing` | none | `invoice_id`, `email_to`, `subject` | `invoice_id`, `name`, `sent`, `message_id`, `email_to` |
+| `invoice_register_payment` | `billing` | none | `invoice_id`, `amount`, `journal_id`, `payment_date`, `memo` | `invoice_id`, `payment_state`, `amount_residual` |
+| `invoice_reverse` | `billing` | none | `invoice_id`, `reason`, `date`, `journal_id` | `credit_note_id`, `name`, `move_type`, `state`, `reversed_move_id` |
 
 - `module` must name an installed module of `ir.module.module`, otherwise `not_found`
   (404); `query`, `module` (a string), `overwrite` (a boolean) and `limit` (a non-negative

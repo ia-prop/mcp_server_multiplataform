@@ -18,17 +18,17 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 ## Status
 
-Fase 0 (foundation) done: repository skeleton, module self-description schema, CI. Fase 1 in
-progress: the Odoo core (scoped keys, permissions, actions, audit log and the
-`/mcp_multiplat/call` endpoint), module descriptions (curated, own and auto-discovered), the
-Python MCP server over stdio and the Odoo 18/19/20 test matrix are implemented and documented.
-Next: invoicing tools, e-invoicing adapters and the HTTP gateway.
+Fase 0 (foundation) and Fase 1 (core, module descriptions, Python server, 18/19/20 matrix) done.
+Fase 2 in progress: invoice lifecycle tools (draft creation, pre-posting review, dry-run & validation,
+QWeb PDF retrieval, payments, credit note reversal, sending) and idempotency support are implemented
+and tested across Odoo 18, 19 and 20. 21 MCP tools, resources and prompts available over stdio.
+Next: e-invoicing adapters (ES, MX, AR, CL, PE, CO) and the HTTP gateway.
 
 ## MCP server
 
 The Python package `odoo-mcp-multiplat` exposes the Odoo module's endpoint to any MCP client
-(Claude Desktop, Claude Code, Cursor, VS Code, Gemini CLI, n8n...) as 13 tools, resources and
-a prompt. Install the Odoo module, create an API key with its MCP policy, then configure the
+(Claude Desktop, Claude Code, Cursor, VS Code, Gemini CLI, n8n...) as 21 tools, resources and
+prompts. Install the Odoo module, create an API key with its MCP policy, then configure the
 client (see [docs/server.md](docs/server.md)):
 
 ```json

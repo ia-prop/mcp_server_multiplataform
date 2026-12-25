@@ -49,6 +49,14 @@ TOOL_NAMES = (
     "odoo_call_action",
     "odoo_description_draft",
     "odoo_register_actions",
+    "odoo_invoice_create_draft",
+    "odoo_invoice_review",
+    "odoo_invoice_post",
+    "odoo_invoice_status",
+    "odoo_invoice_pdf",
+    "odoo_invoice_send",
+    "odoo_invoice_register_payment",
+    "odoo_invoice_reverse",
 )
 
 ANNOTATIONS: dict[str, ToolAnnotations] = {
@@ -62,13 +70,21 @@ ANNOTATIONS: dict[str, ToolAnnotations] = {
         "odoo_read",
         "odoo_count",
         "odoo_description_draft",
+        "odoo_invoice_review",
+        "odoo_invoice_status",
+        "odoo_invoice_pdf",
     )
 } | {
     "odoo_create": ADDITIVE,
+    "odoo_invoice_create_draft": ADDITIVE,
     "odoo_write": DESTRUCTIVE,
     "odoo_unlink": DESTRUCTIVE,
     "odoo_call_action": DESTRUCTIVE_OPEN,
     "odoo_register_actions": DESTRUCTIVE,
+    "odoo_invoice_post": DESTRUCTIVE,
+    "odoo_invoice_register_payment": DESTRUCTIVE,
+    "odoo_invoice_reverse": DESTRUCTIVE,
+    "odoo_invoice_send": DESTRUCTIVE_OPEN,
 }
 
 
@@ -269,6 +285,125 @@ class OdooTools:
             }
         payload = _payload("call_action", result)
         return {"status": "done", **payload}
+
+    def odoo_invoice_create_draft(
+        self,
+        partner_id: int,
+        move_type: str = "out_invoice",
+        lines: list[dict[str, Any]] | None = None,
+        invoice_date: str | None = None,
+        invoice_date_due: str | None = None,
+        currency_id: int | None = None,
+        ref: str | None = None,
+        journal_id: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a draft customer invoice or vendor bill in Odoo. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_create_draft",
+            self._call(
+                "invoice_create_draft",
+                partner_id=partner_id,
+                move_type=move_type,
+                lines=lines,
+                invoice_date=invoice_date,
+                invoice_date_due=invoice_date_due,
+                currency_id=currency_id,
+                ref=ref,
+                journal_id=journal_id,
+                idempotency_key=idempotency_key,
+            ),
+        )
+
+    def odoo_invoice_review(self, invoice_id: int) -> dict[str, Any]:
+        """Run a pre-posting checklist on an invoice (partner, lines, taxes, duplicates). Needs the 'read' scope."""
+        return _payload("invoice_review", self._call("invoice_review", invoice_id=invoice_id))
+
+    def odoo_invoice_post(
+        self,
+        invoice_id: int,
+        dry_run: bool = False,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Post/validate an invoice, assigning its official sequence number. Use dry_run=True to simulate. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_post",
+            self._call(
+                "invoice_post",
+                invoice_id=invoice_id,
+                dry_run=dry_run,
+                idempotency_key=idempotency_key,
+            ),
+        )
+
+    def odoo_invoice_status(self, invoice_id: int) -> dict[str, Any]:
+        """Get the full status of an invoice: state, payment_state, amounts, PDF availability. Needs the 'read' scope."""
+        return _payload("invoice_status", self._call("invoice_status", invoice_id=invoice_id))
+
+    def odoo_invoice_pdf(self, invoice_id: int) -> dict[str, Any]:
+        """Render and download the official QWeb PDF document of an invoice as base64. Needs the 'read' scope."""
+        return _payload("invoice_pdf", self._call("invoice_pdf", invoice_id=invoice_id))
+
+    def odoo_invoice_send(
+        self,
+        invoice_id: int,
+        email_to: str | None = None,
+        subject: str | None = None,
+    ) -> dict[str, Any]:
+        """Send an invoice by email with PDF attached. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_send",
+            self._call(
+                "invoice_send",
+                invoice_id=invoice_id,
+                email_to=email_to,
+                subject=subject,
+            ),
+        )
+
+    def odoo_invoice_register_payment(
+        self,
+        invoice_id: int,
+        amount: float | None = None,
+        journal_id: int | None = None,
+        payment_date: str | None = None,
+        memo: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Register a payment on a posted invoice. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_register_payment",
+            self._call(
+                "invoice_register_payment",
+                invoice_id=invoice_id,
+                amount=amount,
+                journal_id=journal_id,
+                payment_date=payment_date,
+                memo=memo,
+                idempotency_key=idempotency_key,
+            ),
+        )
+
+    def odoo_invoice_reverse(
+        self,
+        invoice_id: int,
+        reason: str | None = None,
+        date: str | None = None,
+        journal_id: int | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a credit note / reversal for a posted invoice. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_reverse",
+            self._call(
+                "invoice_reverse",
+                invoice_id=invoice_id,
+                reason=reason,
+                date=date,
+                journal_id=journal_id,
+                idempotency_key=idempotency_key,
+            ),
+        )
 
 
 def register_tools(server: MCPServer, client: OdooMcpClient) -> None:

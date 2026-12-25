@@ -10,6 +10,22 @@ from .formatting import render_description
 from .odoo_client import OdooMcpClient, OdooMcpError
 
 PROMPT_NAME = "odoo_module_guide"
+INVOICE_PROMPT_NAME = "odoo_invoice_issue_guide"
+
+INVOICE_GUIDE = """\
+Workflow for reviewing, issuing and managing invoices in Odoo:
+1. Create a draft invoice using `odoo_invoice_create_draft` with customer/vendor, dates and lines.
+2. Review the invoice before posting using `odoo_invoice_review`. Check:
+   - Blocking issues: must be resolved before posting (partner VAT, missing accounts, zero amounts).
+   - Warnings: inform the user about potential issues (duplicate ref, missing due date).
+3. Post the invoice:
+   - Always confirm with the user before posting, because posting assigns an official number and creates accounting journal items.
+   - Use `odoo_invoice_post` with `dry_run=True` to simulate if uncertain, then `dry_run=False` to validate.
+4. After posting:
+   - Download the official PDF document with `odoo_invoice_pdf` or send via `odoo_invoice_send`.
+   - Register customer payments with `odoo_invoice_register_payment`.
+   - If an error occurred on a posted invoice, issue a credit note using `odoo_invoice_reverse`.
+5. Check invoice lifecycle and payment status anytime with `odoo_invoice_status`."""
 
 GUIDE = """\
 How to work on the module "{module}" with the tools of this server:
@@ -59,3 +75,10 @@ def register_prompts(server: MCPServer, client: OdooMcpClient) -> None:
     )
     def odoo_module_guide(module: str) -> list[dict[str, str]]:
         return module_guide(client, module)
+
+    @server.prompt(
+        name=INVOICE_PROMPT_NAME,
+        description="Guidelines for creating, reviewing, validating, sending and paying invoices in Odoo.",
+    )
+    def odoo_invoice_issue_guide() -> list[dict[str, str]]:
+        return [{"role": "user", "content": INVOICE_GUIDE}]

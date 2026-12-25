@@ -64,6 +64,24 @@ RESULTS: dict[str, Any] = {
         "skipped": [],
         "invalid": [],
     },
+    "invoice_create_draft": {"id": 15, "name": "INV/2026/0001", "amount_total": 200.0},
+    "invoice_review": {"invoice_id": 15, "can_post": True, "blocking_issues": [], "warnings": []},
+    "invoice_post": {"id": 15, "name": "INV/2026/0001", "state": "posted", "amount_total": 200.0},
+    "invoice_status": {
+        "id": 15,
+        "state": "posted",
+        "payment_state": "not_paid",
+        "amount_total": 200.0,
+    },
+    "invoice_pdf": {
+        "invoice_id": 15,
+        "filename": "INV.pdf",
+        "content_base64": "JVBERi0=",
+        "file_size": 8,
+    },
+    "invoice_send": {"invoice_id": 15, "sent": True, "message_id": 42},
+    "invoice_register_payment": {"invoice_id": 15, "payment_state": "paid"},
+    "invoice_reverse": {"credit_note_id": 16, "reversed_move_id": 15},
 }
 
 # (tool, parameters, endpoint operation)
@@ -104,6 +122,26 @@ TOOL_CALLS = [
         {"module": "account", "overwrite": True},
         "register_actions_from_description",
     ),
+    (
+        "odoo_invoice_create_draft",
+        {
+            "partner_id": 5,
+            "move_type": "out_invoice",
+            "lines": [{"name": "Line 1", "price_unit": 100.0}],
+        },
+        "invoice_create_draft",
+    ),
+    ("odoo_invoice_review", {"invoice_id": 15}, "invoice_review"),
+    ("odoo_invoice_post", {"invoice_id": 15, "dry_run": True}, "invoice_post"),
+    ("odoo_invoice_status", {"invoice_id": 15}, "invoice_status"),
+    ("odoo_invoice_pdf", {"invoice_id": 15}, "invoice_pdf"),
+    ("odoo_invoice_send", {"invoice_id": 15, "email_to": "client@example.com"}, "invoice_send"),
+    (
+        "odoo_invoice_register_payment",
+        {"invoice_id": 15, "amount": 200.0},
+        "invoice_register_payment",
+    ),
+    ("odoo_invoice_reverse", {"invoice_id": 15, "reason": "damaged goods"}, "invoice_reverse"),
 ]
 
 
@@ -168,7 +206,7 @@ def test_optional_parameters_left_empty_are_not_sent() -> None:
 
 
 def test_a_result_that_is_not_an_object_is_wrapped() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=ok_envelope([1, 2]))
 
     result = make_tools(handler).odoo_read(model="res.partner", ids=[1, 2])
@@ -222,7 +260,7 @@ def test_write_and_unlink_return_the_ids_as_the_endpoint_does() -> None:
 def test_call_action_returns_the_question_when_odoo_requires_a_confirmation() -> None:
     message = "The action 'archive_partner' requires the confirmation of the user."
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return error_envelope("confirmation_required", message, 409, CONFIRMATION_DETAILS)
 
     result = make_tools(handler).odoo_call_action(action="archive_partner", ids=[7])
@@ -286,7 +324,7 @@ def test_confirmed_is_sent_only_when_true() -> None:
 def test_another_odoo_error_becomes_a_tool_error_without_the_key() -> None:
     message = "No permission line grants read on res.partner."
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return error_envelope("permission_denied", message, 403)
 
     with pytest.raises(ToolError) as excinfo:
@@ -301,7 +339,7 @@ def test_another_odoo_error_becomes_a_tool_error_without_the_key() -> None:
 
 
 def test_an_unauthorized_odoo_answer_becomes_a_tool_error_without_the_key() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, text="<html>Unauthorized</html>")
 
     with pytest.raises(ToolError) as excinfo:
