@@ -109,6 +109,11 @@ look the module up (`not_found` when it is unknown or not installed) and run.
 | `invoice_send` | `billing` | none | `invoice_id`, `email_to`, `subject` | `invoice_id`, `name`, `sent`, `message_id`, `email_to` |
 | `invoice_register_payment` | `billing` | none | `invoice_id`, `amount`, `journal_id`, `payment_date`, `memo` | `invoice_id`, `payment_state`, `amount_residual` |
 | `invoice_reverse` | `billing` | none | `invoice_id`, `reason`, `date`, `journal_id` | `credit_note_id`, `name`, `move_type`, `state`, `reversed_move_id` |
+| `invoice_edi_supported` | `read` | none | none | list of 10 country adapters with `adapter`, `country`, `name`, `module`, `installed`, `description` |
+| `invoice_edi_status` | `read` | none | `invoice_id` | `invoice_id`, `name`, `country`, `adapter`, `applicable`, `state`, `is_signed`, `legal_identifier`, `errors`, `documents` |
+| `invoice_edi_send` | `billing` | none | `invoice_id`, `adapter` (optional) | updated EDI status dict |
+| `invoice_edi_cancel` | `billing` | none | `invoice_id`, `reason`, `cancellation_type`, `replacement_uuid` | updated EDI status dict |
+| `invoice_edi_download` | `read` | none | `invoice_id`, `file_format` (`xml`) | `invoice_id`, `filename`, `format`, `content_base64`, `file_size` |
 
 - `module` must name an installed module of `ir.module.module`, otherwise `not_found`
   (404); `query`, `module` (a string), `overwrite` (a boolean) and `limit` (a non-negative

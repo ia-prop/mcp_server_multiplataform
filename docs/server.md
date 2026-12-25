@@ -111,6 +111,11 @@ for every tool.
 | `odoo_invoice_send` | `invoice_send` | destructive-open | `billing` | Send invoice by email with PDF attached to customer. |
 | `odoo_invoice_register_payment` | `invoice_register_payment` | destructive | `billing` | Register payment on posted invoice (amount, journal, date, memo). |
 | `odoo_invoice_reverse` | `invoice_reverse` | destructive | `billing` | Create a credit note / reversal for a posted invoice. |
+| `odoo_invoice_edi_supported` | `invoice_edi_supported` | read-only | `read` | List supported country EDI adapters (ES, MX, AR, CL, PE, CO) and whether each is installed. |
+| `odoo_invoice_edi_status` | `invoice_edi_status` | read-only | `read` | Query electronic invoicing / tax authority status (UUID, CAE, CUFE, etc.). |
+| `odoo_invoice_edi_send` | `invoice_edi_send` | destructive-open | `billing` | Send invoice electronically to tax authority (VeriFactu, CFDI, AFIP, DTE, SUNAT, DIAN). |
+| `odoo_invoice_edi_cancel` | `invoice_edi_cancel` | destructive-open | `billing` | Request electronic cancellation with tax authority (SAT motive, etc.). |
+| `odoo_invoice_edi_download` | `invoice_edi_download` | read-only | `read` | Download official signed electronic XML invoice document as base64. |
 
 ### The confirmation flow of `odoo_call_action`
 
@@ -135,8 +140,9 @@ prompt say: never confirm on your own.
 
 The resources `odoo://capabilities` (`capabilities`) and `odoo://modules` (`modules_list`),
 and the templates `odoo://module/{name}` (`module_describe` on the installed module `name`),
-`odoo://invoice/{id}` (`invoice_status` of invoice `id`) and `odoo://invoice/{id}/pdf` (`invoice_pdf`
-of invoice `id`) answer the indented JSON of their operation (`application/json`); a `not_found` of the
+`odoo://invoice/{id}` (`invoice_status` of invoice `id`), `odoo://invoice/{id}/pdf` (`invoice_pdf`
+of invoice `id`), and `odoo://invoice/{id}/edi` (`invoice_edi_status` of invoice `id`) answer the indented JSON
+of their operation (`application/json`); a `not_found` of the
 endpoint surfaces as a resource-not-found error, any other `OdooMcpError` as a resource
 error carrying the message (never the key).
 

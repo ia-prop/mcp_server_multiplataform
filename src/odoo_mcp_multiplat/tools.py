@@ -57,6 +57,11 @@ TOOL_NAMES = (
     "odoo_invoice_send",
     "odoo_invoice_register_payment",
     "odoo_invoice_reverse",
+    "odoo_invoice_edi_supported",
+    "odoo_invoice_edi_status",
+    "odoo_invoice_edi_send",
+    "odoo_invoice_edi_cancel",
+    "odoo_invoice_edi_download",
 )
 
 ANNOTATIONS: dict[str, ToolAnnotations] = {
@@ -73,6 +78,9 @@ ANNOTATIONS: dict[str, ToolAnnotations] = {
         "odoo_invoice_review",
         "odoo_invoice_status",
         "odoo_invoice_pdf",
+        "odoo_invoice_edi_supported",
+        "odoo_invoice_edi_status",
+        "odoo_invoice_edi_download",
     )
 } | {
     "odoo_create": ADDITIVE,
@@ -85,6 +93,8 @@ ANNOTATIONS: dict[str, ToolAnnotations] = {
     "odoo_invoice_register_payment": DESTRUCTIVE,
     "odoo_invoice_reverse": DESTRUCTIVE,
     "odoo_invoice_send": DESTRUCTIVE_OPEN,
+    "odoo_invoice_edi_send": DESTRUCTIVE_OPEN,
+    "odoo_invoice_edi_cancel": DESTRUCTIVE_OPEN,
 }
 
 
@@ -403,6 +413,57 @@ class OdooTools:
                 journal_id=journal_id,
                 idempotency_key=idempotency_key,
             ),
+        )
+
+    def odoo_invoice_edi_supported(self) -> dict[str, Any]:
+        """List the 10 supported country e-invoicing adapters (ES, MX, AR, CL, PE, CO, generic) and whether each module is installed. Needs the 'read' scope."""
+        return _payload("invoice_edi_supported", self._call("invoice_edi_supported"))
+
+    def odoo_invoice_edi_status(self, invoice_id: int) -> dict[str, Any]:
+        """Query the electronic invoicing / tax authority status of an invoice (UUID, CAE, CUFE, signed XML, errors). Needs the 'read' scope."""
+        return _payload(
+            "invoice_edi_status", self._call("invoice_edi_status", invoice_id=invoice_id)
+        )
+
+    def odoo_invoice_edi_send(
+        self,
+        invoice_id: int,
+        adapter: str | None = None,
+    ) -> dict[str, Any]:
+        """Send an invoice electronically to the tax authority (VeriFactu, CFDI, AFIP, DTE, SUNAT, DIAN, etc.). Needs the 'billing' scope."""
+        return _payload(
+            "invoice_edi_send",
+            self._call("invoice_edi_send", invoice_id=invoice_id, adapter=adapter),
+        )
+
+    def odoo_invoice_edi_cancel(
+        self,
+        invoice_id: int,
+        reason: str | None = None,
+        cancellation_type: str | None = None,
+        replacement_uuid: str | None = None,
+    ) -> dict[str, Any]:
+        """Request electronic cancellation of an invoice with the tax authority. Needs the 'billing' scope."""
+        return _payload(
+            "invoice_edi_cancel",
+            self._call(
+                "invoice_edi_cancel",
+                invoice_id=invoice_id,
+                reason=reason,
+                cancellation_type=cancellation_type,
+                replacement_uuid=replacement_uuid,
+            ),
+        )
+
+    def odoo_invoice_edi_download(
+        self,
+        invoice_id: int,
+        file_format: str = "xml",
+    ) -> dict[str, Any]:
+        """Download the official signed electronic XML invoice document as base64. Needs the 'read' scope."""
+        return _payload(
+            "invoice_edi_download",
+            self._call("invoice_edi_download", invoice_id=invoice_id, file_format=file_format),
         )
 
 

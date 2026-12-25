@@ -135,9 +135,15 @@ async def test_every_tool_is_listed_with_its_annotations_and_a_schema() -> None:
         assert tool.output_schema is not None, name
         assert tool.output_schema["type"] == "object", name
         assert tool.annotations is not None, name
-        # a registered action or invoice_send may send emails or submit e-invoices: it reaches outside Odoo
+        # actions or invoice_send/edi_send/edi_cancel reach outside Odoo
         assert tool.annotations.open_world_hint is (
-            name in ("odoo_call_action", "odoo_invoice_send")
+            name
+            in (
+                "odoo_call_action",
+                "odoo_invoice_send",
+                "odoo_invoice_edi_send",
+                "odoo_invoice_edi_cancel",
+            )
         ), name
     for name in READ_ONLY_TOOLS:
         assert annotations_of(tools, name).read_only_hint is True, name
@@ -224,6 +230,7 @@ async def test_resources_are_listed_and_read() -> None:
         "odoo://module/{name}",
         "odoo://invoice/{id}",
         "odoo://invoice/{id}/pdf",
+        "odoo://invoice/{id}/edi",
     }
     assert all(template.description for template in templates.values())
     assert json.loads(text_of(modules)) == {"modules": MODULES}

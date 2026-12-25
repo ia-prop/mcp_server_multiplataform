@@ -20,6 +20,7 @@ MODULES_URI = "odoo://modules"
 MODULE_URI_TEMPLATE = "odoo://module/{name}"
 INVOICE_URI_TEMPLATE = "odoo://invoice/{id}"
 INVOICE_PDF_URI_TEMPLATE = "odoo://invoice/{id}/pdf"
+INVOICE_EDI_URI_TEMPLATE = "odoo://invoice/{id}/edi"
 
 
 def read_json(client: OdooMcpClient, operation: str, **params: Any) -> str:
@@ -90,3 +91,17 @@ def register_resources(server: MCPServer, client: OdooMcpClient) -> None:
         except ValueError as exc:
             raise ResourceError(f"Invalid invoice ID '{id}': must be an integer.") from exc
         return read_json(client, "invoice_pdf", invoice_id=invoice_id)
+
+    @server.resource(
+        INVOICE_EDI_URI_TEMPLATE,
+        name="invoice_edi",
+        title="Invoice electronic invoicing status",
+        description="The electronic invoicing (EDI / tax authority) status and details of an invoice (JSON).",
+        mime_type="application/json",
+    )
+    def invoice_edi(id: str) -> str:
+        try:
+            invoice_id = int(id)
+        except ValueError as exc:
+            raise ResourceError(f"Invalid invoice ID '{id}': must be an integer.") from exc
+        return read_json(client, "invoice_edi_status", invoice_id=invoice_id)

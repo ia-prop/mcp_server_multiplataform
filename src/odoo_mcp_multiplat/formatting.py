@@ -442,4 +442,21 @@ def summarize_result(operation: str, result: Any) -> str:
         return f"Payment registered for invoice #{result.get('invoice_id')}: payment_state={result.get('payment_state')}, residual={result.get('amount_residual', 0.0)}."
     if operation == "invoice_reverse":
         return f"Credit note #{result.get('credit_note_id')} ({result.get('name')}) created for invoice #{result.get('reversed_move_id')}."
+    if operation == "invoice_edi_supported":
+        adapters = result if isinstance(result, list) else []
+        installed = [f"{a.get('country')}: {a.get('name')}" for a in adapters if a.get("installed")]
+        return f"EDI Supported Adapters: {len(adapters)} registered. Installed: {', '.join(installed) or 'none'}."
+    if operation == "invoice_edi_status":
+        return (
+            f"Invoice #{result.get('invoice_id')} EDI status "
+            f"({result.get('country') or 'no country'}, adapter: {result.get('adapter') or 'none'}): "
+            f"state={result.get('state')}, signed={result.get('is_signed')}, "
+            f"identifier={result.get('legal_identifier') or 'none'}."
+        )
+    if operation == "invoice_edi_send":
+        return f"Invoice #{result.get('invoice_id')} EDI sent via {result.get('adapter') or 'EDI'}: state={result.get('state')}."
+    if operation == "invoice_edi_cancel":
+        return f"Invoice #{result.get('invoice_id')} EDI cancellation requested: state={result.get('state')}."
+    if operation == "invoice_edi_download":
+        return f"Invoice #{result.get('invoice_id')} EDI document '{result.get('filename')}' ({result.get('file_size')} bytes, format: {result.get('format')})."
     return _pretty_json(result)

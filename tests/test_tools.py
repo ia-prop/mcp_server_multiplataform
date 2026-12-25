@@ -82,6 +82,11 @@ RESULTS: dict[str, Any] = {
     "invoice_send": {"invoice_id": 15, "sent": True, "message_id": 42},
     "invoice_register_payment": {"invoice_id": 15, "payment_state": "paid"},
     "invoice_reverse": {"credit_note_id": 16, "reversed_move_id": 15},
+    "invoice_edi_supported": [{"adapter": "es_verifactu", "installed": True}],
+    "invoice_edi_status": {"invoice_id": 15, "applicable": False, "state": "not_applicable"},
+    "invoice_edi_send": {"invoice_id": 15, "state": "sent"},
+    "invoice_edi_cancel": {"invoice_id": 15, "state": "cancelled"},
+    "invoice_edi_download": {"invoice_id": 15, "filename": "doc.xml", "format": "xml"},
 }
 
 # (tool, parameters, endpoint operation)
@@ -142,6 +147,11 @@ TOOL_CALLS = [
         "invoice_register_payment",
     ),
     ("odoo_invoice_reverse", {"invoice_id": 15, "reason": "damaged goods"}, "invoice_reverse"),
+    ("odoo_invoice_edi_supported", {}, "invoice_edi_supported"),
+    ("odoo_invoice_edi_status", {"invoice_id": 15}, "invoice_edi_status"),
+    ("odoo_invoice_edi_send", {"invoice_id": 15, "adapter": "es_verifactu"}, "invoice_edi_send"),
+    ("odoo_invoice_edi_cancel", {"invoice_id": 15, "reason": "01"}, "invoice_edi_cancel"),
+    ("odoo_invoice_edi_download", {"invoice_id": 15, "file_format": "xml"}, "invoice_edi_download"),
 ]
 
 
@@ -181,9 +191,14 @@ def test_every_tool_posts_its_operation_and_params_and_returns_result_plus_summa
     (request,) = seen
     assert json.loads(request.content) == {"operation": operation, **params}
     status = {"status": "done"} if operation == "call_action" else {}
+    base_result = (
+        RESULTS[operation]
+        if isinstance(RESULTS[operation], dict)
+        else {"result": RESULTS[operation]}
+    )
     assert result == {
         **status,
-        **RESULTS[operation],
+        **base_result,
         "summary": summarize_result(operation, RESULTS[operation]),
     }
 
