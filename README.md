@@ -10,7 +10,8 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 | Path | What | License |
 | --- | --- | --- |
-| `mcp_server_multiplataform/` | Odoo module: scoped API keys, permissions, action registry, audit log and the `/mcp_multiplat/call` JSON endpoint ([docs/odoo-core.md](docs/odoo-core.md)); invoice and EDI services are planned | LGPL-3 |
+| `mcp_server_multiplataform/` | Odoo module: scoped API keys, permissions, action registry, audit log and the `/mcp_multiplat/call` JSON endpoint ([docs/odoo-core.md](docs/odoo-core.md)); invoice and EDI services | LGPL-3 |
+| `mcp_server_multiplataform_ai_bridge/` | Odoo 20 Enterprise bridge: auto-install addon connecting MCP Multiplataform actions to native `ai_mcp` (`/mcp`) | LGPL-3 |
 | `src/odoo_mcp_multiplat/` | Python MCP server (`odoo-mcp-multiplat`): transports, toolsets, formatting, module-description schema | Apache-2.0 |
 | `docs/` | Documentation: [module self-description](docs/module-description.md), [Odoo core](docs/odoo-core.md), [MCP server](docs/server.md), [CI and structural checks](docs/ci.md) | Apache-2.0 |
 | `tests/` | Python package tests | Apache-2.0 |
@@ -18,11 +19,14 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 ## Status
 
-Fase 0 (foundation), Fase 1 (core, module descriptions, Python server, 18/19/20 matrix),
-Fase 2 (invoicing lifecycle & multi-country electronic invoicing for Spain, Mexico, Argentina, Chile, Peru, Colombia),
-and Fase 3 T10 (Streamable-HTTP gateway with OAuth 2.1 PKCE/DCR and multi-tenant routing) done.
-26 MCP tools, resources and prompts available over both stdio and HTTP.
-Next: T11 — the `ai_mcp` bridge addon for Odoo 20 Enterprise.
+All phases (0 to 3) complete and verified across Odoo 18, 19, and 20:
+- **Fase 0 (Foundation):** Schema `module-description-v1.json`, structural checker `check-odoo-module`, CI matrix.
+- **Fase 1 (Core & Discovery):** Scoped API keys, policies, audit log, `/mcp_multiplat/call` endpoint, module self-description & auto-discovery, Python MCP server with stdio transport.
+- **Fase 2 (Invoicing Lifecycle):** 8 invoice operations (create draft, pre-post review, dry-run/post, PDF generation, status, payments, credit notes, send) with idempotency keys.
+- **Fase 2b (Multi-country EDI):** 10 EDI adapters (ES VeriFactu, TicketBAI, Facturae, SII; MX CFDI 4.0; AR AFIP/ARCA; CL SII DTE; PE SUNAT; CO DIAN; generic account_edi) with graceful degradation.
+- **Fase 3 (Remote Gateway & Bridge):** ASGI Streamable-HTTP transport with OAuth 2.1 (PKCE S256, DCR, protected resource metadata), multi-tenant routing, and `ai_mcp` bridge addon for Odoo 20 Enterprise.
+
+26 MCP tools, resources, and prompts available over both stdio and HTTP.
 
 ## MCP server
 
@@ -82,7 +86,7 @@ uv run ruff check .     # lint
 uv run ruff format --check .
 uv run ty check         # type check
 uv run odoo-mcp-multiplat validate-description examples/account.mcp.json examples/vet_appointment.mcp.json
-uv run odoo-mcp-multiplat check-odoo-module mcp_server_multiplataform   # Odoo module structure
+uv run odoo-mcp-multiplat check-odoo-module mcp_server_multiplataform mcp_server_multiplataform_ai_bridge   # Odoo module structure
 uv run odoo-mcp-multiplat --version
 ```
 

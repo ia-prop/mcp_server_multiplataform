@@ -1,0 +1,128 @@
+<section class="oe_container" style="font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #212529;">
+    <!-- HERO HEADER -->
+    <div class="row justify-content-center text-center mt-4 mb-5">
+        <div class="col-12 col-lg-10">
+            <div class="badge badge-pill badge-primary mb-3 px-3 py-2" style="background-color: #714B67; font-size: 0.95rem; font-weight: 600;">
+                Model Context Protocol (MCP) for Odoo
+            </div>
+            <h1 class="display-4 font-weight-bold mb-3" style="color: #1a1e21; letter-spacing: -0.03em;">
+                Operate Every Odoo Module with Any AI Client
+            </h1>
+            <p class="lead text-muted mx-auto" style="max-width: 800px; font-size: 1.25rem;">
+                Connect Claude Desktop, Cursor, VS Code, ChatGPT, n8n or custom AI agents directly to Odoo.
+                Run the complete invoice lifecycle, e-invoicing for 6+ countries, and operate any installed module with scoped permissions and a tamper-proof audit trail.
+            </p>
+            <div class="d-flex justify-content-center flex-wrap gap-2 mt-4">
+                <span class="badge badge-secondary p-2 m-1" style="background: #e9ecef; color: #495057; font-size: 0.9rem;">✓ Odoo 18.0, 19.0 & 20.0</span>
+                <span class="badge badge-secondary p-2 m-1" style="background: #e9ecef; color: #495057; font-size: 0.9rem;">✓ Community & Enterprise</span>
+                <span class="badge badge-secondary p-2 m-1" style="background: #e9ecef; color: #495057; font-size: 0.9rem;">✓ Multi-country EDI (ES, MX, AR, CL, PE, CO)</span>
+                <span class="badge badge-secondary p-2 m-1" style="background: #e9ecef; color: #495057; font-size: 0.9rem;">✓ OAuth 2.1 & Multi-tenant</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- VALUE PROPOSITIONS -->
+    <div class="row mt-5 mb-4">
+        <!-- Feature 1 -->
+        <div class="col-md-4 mb-4">
+            <div class="card h-100 shadow-sm border-0" style="border-radius: 12px; background: #fdfdfe; border-top: 4px solid #714B67 !important;">
+                <div class="card-body p-4">
+                    <h4 class="font-weight-bold mb-3" style="color: #714B67;">Universal AI Access</h4>
+                    <p class="text-muted">
+                        Exposes 26 curated Model Context Protocol tools over both <strong>stdio</strong> (local desktop) and <strong>Streamable-HTTP</strong> (remote SaaS/gateway). Works out-of-the-box with Claude, Cursor, and any MCP client.
+                    </p>
+                </div>
+            </div>
+        </div>
+        <!-- Feature 2 -->
+        <div class="col-md-4 mb-4">
+            <div class="card h-100 shadow-sm border-0" style="border-radius: 12px; background: #fdfdfe; border-top: 4px solid #00b4d8 !important;">
+                <div class="card-body p-4">
+                    <h4 class="font-weight-bold mb-3" style="color: #0077b6;">Invoice Lifecycle & EDI</h4>
+                    <p class="text-muted">
+                        Complete accounting workflow: draft creation, pre-posting review checklist, dry-run simulation, posting, PDF generation, payments, reversals, and native electronic invoicing (VeriFactu, TicketBAI, CFDI, AFIP, DTE, SUNAT, DIAN).
+                    </p>
+                </div>
+            </div>
+        </div>
+        <!-- Feature 3 -->
+        <div class="col-md-4 mb-4">
+            <div class="card h-100 shadow-sm border-0" style="border-radius: 12px; background: #fdfdfe; border-top: 4px solid #2a9d8f !important;">
+                <div class="card-body p-4">
+                    <h4 class="font-weight-bold mb-3" style="color: #2a9d8f;">Zero-Trust Security</h4>
+                    <p class="text-muted">
+                        Every call runs as the API key's user (<code>su=False</code>), respecting standard Odoo ACLs and multi-company record rules. Granular model/operation permissions, key policies, secret redaction, and full audit trail.
+                    </p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODULE SELF-DESCRIPTION -->
+    <div class="row my-5 p-4" style="background: #f8f9fa; border-radius: 16px;">
+        <div class="col-lg-6 mb-4 mb-lg-0">
+            <h3 class="font-weight-bold mb-3">Self-Describing Modules</h3>
+            <p class="text-muted">
+                Teach AI how your custom or third-party modules work without prompt engineering.
+                Place an <code>mcp.json</code> file in your module's <code>static/description/</code> directory:
+            </p>
+            <ul class="text-muted pl-3">
+                <li>Documents business objects, statuses, and workflow transitions.</li>
+                <li>Exposes safe object actions and report triggers.</li>
+                <li>Validates against standard JSON Schema v1.</li>
+                <li><strong>Automatic introspection:</strong> Undocumented modules are automatically discovered via models, fields, and view buttons.</li>
+            </ul>
+        </div>
+        <div class="col-lg-6">
+            <pre style="background: #212529; color: #f8f9fa; padding: 18px; border-radius: 8px; font-size: 0.85rem; overflow-x: auto;"><code>{
+  "$schema": "module-description-v1",
+  "module": "custom_crm",
+  "summary": "Customer relationship management",
+  "objects": {
+    "crm.lead": {
+      "purpose": "Track sales opportunities",
+      "states": ["draft", "qualified", "won", "lost"]
+    }
+  }
+}</code></pre>
+        </div>
+    </div>
+
+    <!-- QUICKSTART -->
+    <div class="row my-5">
+        <div class="col-12 text-center mb-4">
+            <h2 class="font-weight-bold">How It Works in 3 Steps</h2>
+        </div>
+        <div class="col-md-4 text-center mb-3">
+            <div class="p-3">
+                <span class="badge badge-pill badge-primary mb-3" style="font-size: 1.4rem; width: 44px; height: 44px; line-height: 28px; background: #714B67;">1</span>
+                <h5 class="font-weight-bold">Install & Configure Key</h5>
+                <p class="text-muted small">Install this module and use the built-in wizard to generate an API key with scoped policies (read, write, billing, admin).</p>
+            </div>
+        </div>
+        <div class="col-md-4 text-center mb-3">
+            <div class="p-3">
+                <span class="badge badge-pill badge-primary mb-3" style="font-size: 1.4rem; width: 44px; height: 44px; line-height: 28px; background: #714B67;">2</span>
+                <h5 class="font-weight-bold">Run Python MCP Server</h5>
+                <p class="text-muted small">Run <code>odoo-mcp-multiplat serve</code> locally via stdio or host it as a remote Streamable-HTTP gateway with OAuth 2.1.</p>
+            </div>
+        </div>
+        <div class="col-md-4 text-center mb-3">
+            <div class="p-3">
+                <span class="badge badge-pill badge-primary mb-3" style="font-size: 1.4rem; width: 44px; height: 44px; line-height: 28px; background: #714B67;">3</span>
+                <h5 class="font-weight-bold">Connect Any AI</h5>
+                <p class="text-muted small">Point Claude, Cursor, ChatGPT, or your automation pipeline to the server and let AI safely interact with your ERP.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- FOOTER / SUPPORT -->
+    <div class="row text-center mt-5 py-4 border-top">
+        <div class="col-12">
+            <p class="text-muted mb-2">Developed and maintained by <strong>vicbas.com</strong></p>
+            <p class="text-muted small mb-0">
+                Licensed under LGPL-3 · Clean-room architecture · Enterprise and Community compatible
+            </p>
+        </div>
+    </div>
+</section>
