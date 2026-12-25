@@ -1,8 +1,9 @@
 """Command-line entry point of ``odoo-mcp-multiplat``.
 
 Commands:
-    serve [--transport stdio] [--health-check]
-        run the MCP server over stdio (reads ODOO_URL and ODOO_MCP_KEY, see config.py);
+    serve [--transport {stdio,streamable-http}] [--host HOST] [--port PORT] [--oauth/--no-oauth] [--health-check]
+        run the MCP server over stdio or streamable-http (reads ODOO_URL, ODOO_MCP_KEY,
+        or multi-tenant configuration; see config.py and tenant.py);
         exit 2 when the configuration is missing or invalid, 3 when --health-check
         finds the Odoo module unreachable, 0 when the server stops
     validate-description MCP_JSON [MCP_JSON ...]
@@ -21,11 +22,14 @@ import sys
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
+from starlette.applications import Starlette
 
 from . import __version__, module_description, odoo_structure
 from .config import ConfigError, Settings
+from .gateway import create_gateway_app
 from .odoo_client import OdooMcpClient, OdooMcpError
 from .server import build_server
+from .tenant import TenantError, TenantRegistry
 
 PROG = "odoo-mcp-multiplat"
 
@@ -43,19 +47,37 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", metavar="COMMAND")
     serve_parser = commands.add_parser(
         "serve",
-        help="run the MCP server (stdio)",
+        help="run the MCP server (stdio or streamable-http)",
         description=(
-            "Run the MCP server over stdio for an AI client. The Odoo server and the API "
-            "key come from ODOO_URL and ODOO_MCP_KEY (or ODOO_API_KEY). Exit codes: 0 when "
-            "the server stops, 2 when the configuration is missing or invalid, 3 when the "
-            "health check fails."
+            "Run the MCP server over stdio or Streamable-HTTP for an AI client. "
+            "For stdio, the Odoo server and API key come from ODOO_URL and ODOO_MCP_KEY. "
+            "For streamable-http, multi-tenant configuration comes from ODOO_TENANTS, "
+            "ODOO_TENANTS_FILE, or ODOO_URL. Exit codes: 0 when the server stops, 2 when "
+            "the configuration is missing or invalid, 3 when the health check fails."
         ),
     )
     serve_parser.add_argument(
         "--transport",
-        choices=["stdio"],
+        choices=["stdio", "streamable-http"],
         default="stdio",
-        help="transport of the MCP server (only stdio for now; default: stdio)",
+        help="transport of the MCP server (stdio or streamable-http; default: stdio)",
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="host to bind the streamable-http server (default: 127.0.0.1)",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=8000,
+        help="port to bind the streamable-http server (default: 8000)",
+    )
+    serve_parser.add_argument(
+        "--oauth",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="enable OAuth 2.1 authentication on streamable-http gateway (default: True)",
     )
     serve_parser.add_argument(
         "--health-check",
@@ -90,7 +112,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
     if args.command == "serve":
-        return serve(args.transport, health_check=args.health_check)
+        return serve(
+            args.transport,
+            host=args.host,
+            port=args.port,
+            oauth=args.oauth,
+            health_check=args.health_check,
+        )
     if args.command == "validate-description":
         return validate_descriptions(args.paths)
     if args.command == "check-odoo-module":
@@ -104,11 +132,41 @@ def run_server(server: MCPServer, transport: str) -> None:
         server.run("stdio")
 
 
-def serve(transport: str = "stdio", *, health_check: bool = False) -> int:
+def run_http_server(app: Starlette, host: str, port: int) -> None:
+    """Run the ASGI gateway app via uvicorn (blocking); replaced by the tests."""
+    import uvicorn
+
+    uvicorn.run(app, host=host, port=port)
+
+
+def serve_http(host: str = "127.0.0.1", port: int = 8000, oauth: bool = True) -> int:
+    """Run the MCP server over Streamable-HTTP ASGI gateway."""
+    try:
+        registry = TenantRegistry.from_env()
+    except TenantError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return 2
+
+    app = create_gateway_app(registry, oauth_enabled=oauth)
+    run_http_server(app, host=host, port=port)
+    return 0
+
+
+def serve(
+    transport: str = "stdio",
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    oauth: bool = True,
+    health_check: bool = False,
+) -> int:
     """Run the MCP server; return the exit code (see the module docstring).
 
     The Odoo client is closed on every exit path.
     """
+    if transport == "streamable-http":
+        return serve_http(host=host, port=port, oauth=oauth)
+
     try:
         settings = Settings.from_env()
     except ConfigError as exc:

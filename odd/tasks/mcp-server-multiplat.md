@@ -35,7 +35,11 @@ Checks: `uv run pytest` for the Python package (test-first: RED before fix, GREE
 - **T7** (S1) — Fase 1: Python MCP server (settings, HTTP client, 13 tools, resources, prompt, stdio `serve`) and the Odoo 18/19/20 matrix. Route: delegated writers per unit with the parent integrating, fixing and verifying; independent verification for Risk item 5 (dependencies) and item 2 (key handling). Status: done. Commits `0a13bf3` (T7a client), `33acdc6` (T7c Odoo 18/19/20), `60f389e` (CI matrix), `a3b1e4a` (T7b server), `05a0b89` (T7d fixes), `0b93660` (docs). Evidence: Python `205 passed`, ruff/format/ty clean; Docker `odoo:18` and `odoo:19` `0 failed, 0 error(s) of 120 tests`, `odoo:20` `0 failed, 0 error(s) of 196 tests`, all reproduced by the parent; verifier PASS-with-should-fix, all should-fix applied (L21).
 - **T8** (S1) — Fase 2: invoicing service and tools (draft, review, post, pdf, status, payments, credit notes, send), idempotency, dry-run, prompts and resources. Route: delegated writer + parent integration and verification. Status: done. Commits `c944d20` (Odoo service, idempotency model, Docker test runner `-i mcp_server_multiplataform,account`), `9851bc0` (Python tools, resources, prompt, formatters, docs). Evidence: Python 213 passed, ruff/format/ty clean; Docker `odoo:18` (132 tests), `odoo:19` (132 tests), `odoo:20` (208 tests) all 0 failed, 0 error(s), exit 0. Facts in L22.
 - **T9** (S7) — Fase 2b: multi-country EDI adapters (ES x4, MX, AR, CL, PE, CO, generic) and tools. Route: delegated writer + parent integration and verification. Status: done. Commits `a39d859` (Odoo `mcp.edi.service` with 10 adapters and 5 operations), `0be0ec1` (Python tools, resources, formatting, docs). Evidence: Python 218 passed, ruff/format/ty clean; Docker `odoo:18` (146 tests), `odoo:19` (146 tests), `odoo:20` (222 tests) all 0 failed, 0 error(s), exit 0. Facts in L23.
-- **T10** (S8) — Fase 3: streamable-http gateway, OAuth 2.1, multi-tenant. Route: TBD. Status: pending.
+- **T10** (S8) — Fase 3: streamable-http gateway, OAuth 2.1, multi-tenant. Route: delegated workers and parent integration. Status: in_progress. Sub-tasks:
+  - T10a: Multi-tenant registry and resolution (`tenant.py`, `tests/test_tenant.py`).
+  - T10b: OAuth 2.1 endpoints and token management (`oauth.py`, `tests/test_oauth.py`).
+  - T10c: Streamable-HTTP ASGI gateway (`gateway.py`, `tests/test_gateway.py`, `__main__.py` CLI).
+  - T10d: Documentation and verification.
 - **T11** (S10) — Fase 3: `ai_mcp` bridge addon. Route: TBD. Status: pending.
 
 ## Log

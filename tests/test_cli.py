@@ -152,7 +152,7 @@ def test_help_lists_the_serve_command(capsys: pytest.CaptureFixture[str]) -> Non
 
     assert excinfo.value.code == 0
     out = capsys.readouterr().out
-    assert "--transport {stdio}" in out
+    assert "--transport {stdio,streamable-http}" in out
     assert "--health-check" in out
 
 
@@ -168,7 +168,7 @@ def test_serve_without_settings_exits_two(
 
 def test_serve_rejects_an_unknown_transport(clean_environment: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        main(["serve", "--transport", "streamable-http"])
+        main(["serve", "--transport", "unknown-transport"])
 
     assert excinfo.value.code == 2
 
@@ -341,3 +341,69 @@ def test_serve_closes_the_client_when_the_server_fails_to_run(
 
     (client,) = fake_clients
     assert client.closed is True
+
+
+@pytest.mark.usefixtures("clean_environment")
+def test_serve_streamable_http_missing_environment_exits_two(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["serve", "--transport", "streamable-http"]) == 2
+    err = capsys.readouterr().err
+    assert "No tenant configuration found" in err
+
+
+def test_serve_streamable_http_runs_with_custom_options(
+    clean_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    called: list[tuple[Any, str, int]] = []
+
+    def fake_run_http(app: Any, host: str, port: int) -> None:
+        called.append((app, host, port))
+
+    monkeypatch.setattr(cli, "run_http_server", fake_run_http)
+
+    assert (
+        main(
+            [
+                "serve",
+                "--transport",
+                "streamable-http",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "9000",
+                "--no-oauth",
+            ]
+        )
+        == 0
+    )
+
+    assert len(called) == 1
+    app, host, port = called[0]
+    assert host == "0.0.0.0"
+    assert port == 9000
+    assert hasattr(app, "routes")
+
+
+def test_serve_streamable_http_defaults(
+    clean_environment: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clean_environment.setenv("ODOO_URL", "https://odoo.example.com")
+    clean_environment.setenv("ODOO_MCP_KEY", "sk-live-0123456789abcdef")
+    called: list[tuple[Any, str, int]] = []
+
+    def fake_run_http(app: Any, host: str, port: int) -> None:
+        called.append((app, host, port))
+
+    monkeypatch.setattr(cli, "run_http_server", fake_run_http)
+
+    assert main(["serve", "--transport", "streamable-http"]) == 0
+
+    assert len(called) == 1
+    _, host, port = called[0]
+    assert host == "127.0.0.1"
+    assert port == 8000

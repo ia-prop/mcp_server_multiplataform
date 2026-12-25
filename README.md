@@ -18,17 +18,18 @@ Target: Odoo 18, 19 and 20; Community, Enterprise and custom modules.
 
 ## Status
 
-Fase 0 (foundation), Fase 1 (core, module descriptions, Python server, 18/19/20 matrix), and
-Fase 2 (invoicing lifecycle & multi-country electronic invoicing for Spain, Mexico, Argentina, Chile, Peru, Colombia) done.
-26 MCP tools, resources and prompts available over stdio.
-Next: Fase 3 — streamable HTTP gateway with OAuth 2.1 & multi-tenant, and the `ai_mcp` bridge addon.
+Fase 0 (foundation), Fase 1 (core, module descriptions, Python server, 18/19/20 matrix),
+Fase 2 (invoicing lifecycle & multi-country electronic invoicing for Spain, Mexico, Argentina, Chile, Peru, Colombia),
+and Fase 3 T10 (Streamable-HTTP gateway with OAuth 2.1 PKCE/DCR and multi-tenant routing) done.
+26 MCP tools, resources and prompts available over both stdio and HTTP.
+Next: T11 — the `ai_mcp` bridge addon for Odoo 20 Enterprise.
 
 ## MCP server
 
 The Python package `odoo-mcp-multiplat` exposes the Odoo module's endpoint to any MCP client
-(Claude Desktop, Claude Code, Cursor, VS Code, Gemini CLI, n8n...) as 26 tools, resources and
-prompts. Install the Odoo module, create an API key with its MCP policy, then configure the
-client (see [docs/server.md](docs/server.md)):
+(Claude Desktop, Claude Code, Cursor, VS Code, Gemini CLI, ChatGPT, n8n...) as 26 tools, resources and
+prompts. It supports both local **stdio** transport and remote **streamable-http** transport with OAuth 2.1 and multi-tenancy.
+Install the Odoo module, create an API key with its MCP policy, then configure the client (see [docs/server.md](docs/server.md)):
 
 ```json
 {
@@ -40,6 +41,12 @@ client (see [docs/server.md](docs/server.md)):
     }
   }
 }
+```
+
+To run as a remote multi-tenant Streamable HTTP gateway with OAuth 2.1:
+
+```bash
+odoo-mcp-multiplat serve --transport streamable-http --host 0.0.0.0 --port 8000
 ```
 
 ## Odoo module

@@ -37,7 +37,7 @@ credentials); a refused `ODOO_URL` names its reason, for instance
 | Code | When |
 | --- | --- |
 | `0` | The server stopped after the client disconnected. A bare `odoo-mcp-multiplat`, `--help` and `--version` also exit 0. |
-| `2` | `Settings.from_env` raised: the message is printed on stderr as `odoo-mcp-multiplat: Invalid configuration: ...`. A command line that argparse refuses (a `--transport` other than `stdio`) also exits 2. |
+| `2` | `Settings.from_env` or `TenantRegistry.from_env` raised: the message is printed on stderr as `odoo-mcp-multiplat: Invalid configuration: ...`. A command line that argparse refuses also exits 2. |
 | `3` | With `--health-check`, `client.health()` raised an `OdooMcpError`: the reason is printed on stderr and the server is not started. |
 
 Whatever the exit path (a failed health check, a server that cannot be built or that fails
@@ -45,15 +45,55 @@ to run, a normal stop), `serve` closes its HTTP client before returning.
 
 ## Running
 
+### stdio transport (local desktop clients)
+
 ```bash
 odoo-mcp-multiplat serve                     # stdio, until the client disconnects
-odoo-mcp-multiplat serve --transport stdio   # the same: stdio is the only transport
+odoo-mcp-multiplat serve --transport stdio   # default transport
 odoo-mcp-multiplat serve --health-check      # GET /mcp_multiplat/health first, exit 3 when it fails
 ```
 
 The protocol travels on stdin and stdout; nothing else is written there (errors go to
 stderr). The client calls `<ODOO_URL>/mcp_multiplat/call` with the bearer key and
 `<ODOO_URL>/mcp_multiplat/health` (public) without it.
+
+### streamable-http transport (remote clients, gateways, multi-tenant)
+
+```bash
+odoo-mcp-multiplat serve --transport streamable-http --host 127.0.0.1 --port 8000
+odoo-mcp-multiplat serve --transport streamable-http --no-oauth   # without OAuth layer
+```
+
+Starts an ASGI gateway powered by Starlette and Uvicorn. Supports:
+- **OAuth 2.1 protected resource metadata** at `/.well-known/oauth-protected-resource` (RFC 9728).
+- **OAuth 2.1 authorization server metadata** at `/.well-known/oauth-authorization-server` (RFC 8414).
+- **Dynamic Client Registration** at `/oauth/register` (RFC 7591).
+- **PKCE Authorization Code flow** with S256 challenge at `/oauth/authorize` and token exchange at `/oauth/token`.
+- **Client Credentials grant** at `/oauth/token`.
+- **Bearer token authentication** on `/mcp`: unauthenticated requests receive 401 with `WWW-Authenticate: Bearer error="invalid_token", resource_metadata="..."`.
+- **Multi-tenancy**:
+  - Global endpoint `/mcp`: tenant resolved via `X-Odoo-Tenant` or `X-Tenant-ID` header, `?tenant=...` query, or default.
+  - Per-tenant endpoint `/t/{tenant_id}/mcp`: explicitly routes to `tenant_id`.
+  - Tenant health checks: `/health` (all tenants) and `/t/{tenant_id}/health`.
+
+#### Multi-Tenant configuration
+
+Set multiple Odoo backends via `ODOO_TENANTS` (JSON string) or `ODOO_TENANTS_FILE` (path to JSON file):
+
+```json
+{
+  "company_a": {
+    "url": "https://odoo-a.example.com",
+    "api_key": "key-for-company-a",
+    "name": "Company A"
+  },
+  "company_b": {
+    "url": "https://odoo-b.example.com",
+    "api_key": "key-for-company-b",
+    "name": "Company B"
+  }
+}
+```
 
 ### Client configuration
 
