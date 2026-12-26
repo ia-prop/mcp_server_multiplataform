@@ -29,6 +29,10 @@
                         </group>
                         <group>
                             <field name="scope_ids" widget="many2many_tags"/>
+                            <field name="all_models"
+                                   widget="boolean_toggle"
+                                   groups="mcp_server_multiplataform.group_mcp_admin"
+                                   help="Todos los modelos que el usuario ya puede ver en Odoo, según los scopes. Excluye credenciales y configuración."/>
                             <field name="permission_ids" readonly="1"/>
                         </group>
                     </group>

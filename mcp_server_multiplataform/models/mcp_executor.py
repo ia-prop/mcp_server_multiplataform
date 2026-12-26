@@ -130,6 +130,36 @@ OPERATION_PERMISSIONS = {
     "unlink": "unlink",
     "call_action": "action",
 }
+# Permission operations covered by ``policy.all_models``; ``unlink`` and ``action`` always
+# require an explicit permission line.
+ALL_MODELS_OPERATIONS = frozenset({"read", "create", "write"})
+# Model prefixes excluded from ``policy.all_models`` (credentials, system and configuration).
+BLOCKED_MODEL_PREFIXES = (
+    "ir.",
+    "mcp.",
+    "base.",
+    "auth",
+    "res.users",
+    "res.groups",
+    "res.config",
+    "payment.provider",
+    "fetchmail.",
+    "iap.",
+    "certificate.",
+)
+
+
+def _is_blocked_model(model):
+    """Return whether ``model`` (BaseModel or model name) is excluded from ``all_models``."""
+    if isinstance(model, models.BaseModel):
+        if bool(getattr(model, "_transient", False)) or bool(getattr(model, "_abstract", False)):
+            return True
+        name = model._name
+    else:
+        name = str(model or "")
+    if not name:
+        return True
+    return name.startswith(BLOCKED_MODEL_PREFIXES) or name.endswith(".config")
 # Methods an action may never call: they bypass the record set, the ``read`` line or the
 # access rules.
 ACTION_DENYLIST = frozenset(
@@ -419,6 +449,7 @@ class McpExecutor(models.AbstractModel):
             self._check_permission(
                 policy, model_name, OPERATION_PERMISSIONS[operation], info["action_name"]
             )
+            info["all_models"] = bool(policy.all_models)
             target = env[model_name]
         try:
             # A savepoint keeps the cursor usable for the audit entry after a database error.
@@ -468,13 +499,185 @@ class McpExecutor(models.AbstractModel):
             raise McpError("scope_required", f"This key lacks the '{code}' scope", 403)
 
     def _check_permission(self, policy, model, operation, action_name=None):
-        """Raise ``permission_denied`` unless a permission line of the key grants the operation."""
+        """Raise ``permission_denied`` unless a permission line or ``all_models`` grants it."""
         permissions = policy.sudo().effective_permissions()
-        if not permissions.allows(model, operation, action_name):
-            target = f"{operation} on {model!r}"
-            if action_name:
-                target += f" with action {action_name!r}"
-            raise McpError("permission_denied", f"This key may not {target}.", 403)
+        if permissions.allows(model, operation, action_name):
+            return
+        if (
+            policy.all_models
+            and operation in ALL_MODELS_OPERATIONS
+            and model in self.env
+            and not _is_blocked_model(self.env[model])
+        ):
+            return
+        target = f"{operation} on {model!r}"
+        if action_name:
+            target += f" with action {action_name!r}"
+        raise McpError("permission_denied", f"This key may not {target}.", 403)
+
+    @staticmethod
+    def _can_read_model(model):
+        """Return whether the current environment user has read access on ``model``."""
+        if hasattr(model, "has_access"):
+            return bool(model.has_access("read"))
+        return bool(model.check_access_rights("read", raise_exception=False))
+
+    def _safe_fields(self, model, requested_fields, default_all=True):
+        """Reject sensitive requested fields or return all non-sensitive accessible fields."""
+        if requested_fields:
+            for field in requested_fields:
+                if any(self._sensitive(seg.strip()) for seg in str(field).split(".")):
+                    raise McpError(
+                        "invalid_request",
+                        f"Field {field!r} is sensitive and cannot be accessed.",
+                        400,
+                    )
+            return requested_fields
+        if default_all:
+            safe = []
+            for name in model.fields_get(attributes=()):
+                if self._sensitive(name):
+                    continue
+                field = model._fields.get(name)
+                if field is not None and field.relational:
+                    comodel = model.env.get(field.comodel_name)
+                    if comodel is not None and not self._can_read_model(comodel):
+                        continue
+                safe.append(name)
+            return safe or ["id"]
+        return []
+
+    @staticmethod
+    def _has_string_value(value):
+        """Return whether a domain RHS ``value`` is a string or a sequence containing a string."""
+        if isinstance(value, str):
+            return True
+        if isinstance(value, (list, tuple)):
+            return any(isinstance(item, str) for item in value)
+        return False
+
+    def _check_field_path(
+        self, model, field_path, check_blocked=False, enter_relation=False, operator=None, value=None
+    ):
+        """Validate ``field_path`` for sensitive segments and blocked-model traversal.
+
+        Returns the target comodel when the path ends on a relational field (used for ``any``
+        / ``not any`` sub-domains), or ``None``.
+        """
+        segments = str(field_path).split(".")
+        for seg in segments:
+            if self._sensitive(seg.strip()):
+                raise McpError(
+                    "invalid_request",
+                    f"Field path {field_path!r} references a sensitive field.",
+                    400,
+                )
+        current = model
+        for idx, seg in enumerate(segments):
+            if current is None:
+                break
+            field = current._fields.get(seg)
+            if field is None:
+                current = None
+                break
+            if field.relational:
+                comodel_name = field.comodel_name
+                comodel = current.env[comodel_name] if comodel_name in current.env else None
+                target = comodel if comodel is not None else comodel_name
+                if check_blocked and target is not None and _is_blocked_model(target):
+                    # Any intermediate hop, ``any``/``not any`` entry, ``order`` clause,
+                    # x2many leaf (queries the comodel table directly), non-FK operator
+                    # (``ilike``, ``child_of``, etc.) or string RHS (triggers ``_name_search``)
+                    # traverses the blocked comodel. Only plain many2one FK ID/bool checks
+                    # (e.g. ``('user_id', '=', 2)`` or ``('user_id', '=', False)``) stay local.
+                    traverses = (
+                        idx < len(segments) - 1
+                        or enter_relation
+                        or field.type in ("one2many", "many2many")
+                        or (
+                            operator is not None
+                            and (
+                                operator not in ("=", "!=", "=?", "in", "not in")
+                                or self._has_string_value(value)
+                            )
+                        )
+                    )
+                    if traverses:
+                        raise McpError(
+                            "permission_denied",
+                            f"Path {field_path!r} traverses blocked model {comodel_name!r}.",
+                            403,
+                        )
+                current = comodel
+            else:
+                current = None
+        return current
+
+    def _check_domain(self, model, domain, check_blocked=False):
+        """Validate every field path (including ``any`` / ``not any`` sub-domains) in ``domain``."""
+        for item in domain:
+            if isinstance(item, str):
+                continue
+            if isinstance(item, (list, tuple)) and len(item) >= 3:
+                field_path, operator, value = item[0], item[1], item[2]
+                op = " ".join(operator.lower().split()) if isinstance(operator, str) else ""
+                is_any = op in ("any", "not any", "any!", "not any!")
+                target_model = self._check_field_path(
+                    model,
+                    field_path,
+                    check_blocked=check_blocked,
+                    enter_relation=is_any,
+                    operator=op,
+                    value=value,
+                )
+                if is_any and isinstance(value, (list, tuple)):
+                    self._check_domain(target_model, value, check_blocked=check_blocked)
+
+    def _check_order(self, model, order, check_blocked=False):
+        """Validate every field path in an ``order`` clause."""
+        if not order:
+            return
+        for clause in order.split(","):
+            parts = clause.strip().split()
+            if not parts:
+                continue
+            self._check_field_path(
+                model, parts[0], check_blocked=check_blocked, enter_relation=True
+            )
+
+    def _check_values(self, model, values, check_blocked=False):
+        """Reject sensitive keys and (when enabled) x2many fields targeting blocked models."""
+        for key, val in values.items():
+            if self._sensitive(str(key).strip()):
+                raise McpError(
+                    "invalid_request",
+                    f"Field {key!r} is sensitive and cannot be written.",
+                    400,
+                )
+            field = model._fields.get(key) if model is not None else None
+            comodel = None
+            if field is not None and field.type in ("one2many", "many2many"):
+                comodel_name = field.comodel_name
+                comodel = model.env[comodel_name] if comodel_name in model.env else None
+                target = comodel if comodel is not None else comodel_name
+                if check_blocked and target is not None and _is_blocked_model(target):
+                    raise McpError(
+                        "permission_denied",
+                        f"Field {key!r} targets blocked model {comodel_name!r}.",
+                        403,
+                    )
+            if isinstance(val, (list, tuple)) and (
+                field is None or field.type in ("one2many", "many2many")
+            ):
+                for cmd in val:
+                    if (
+                        isinstance(cmd, (list, tuple))
+                        and len(cmd) >= 3
+                        and not isinstance(cmd[0], bool)
+                        and cmd[0] in (0, 1)
+                        and isinstance(cmd[2], dict)
+                    ):
+                        self._check_values(comodel, cmd[2], check_blocked=check_blocked)
 
     def _find_action(self, name):
         """Return the active action ``name`` or raise ``not_found``."""
@@ -527,6 +730,7 @@ class McpExecutor(models.AbstractModel):
         return {
             "user": {"id": user.id, "login": user.login, "name": user.name},
             "scopes": scope_codes,
+            "all_models": bool(policy.all_models),
             "permissions": [
                 {
                     "model": line.model,
@@ -554,12 +758,16 @@ class McpExecutor(models.AbstractModel):
         offset = _int_or_none(payload.get("offset")) or 0
         if offset < 0:
             raise McpError("invalid_request", "offset must be a positive integer.", 400)
+        check_blocked = bool(info.get("all_models"))
         order = payload.get("order")
         domain = self._domain(payload)
+        self._check_domain(model, domain, check_blocked=check_blocked)
+        self._check_order(model, order, check_blocked=check_blocked)
+        fields = self._safe_fields(model, payload.get("fields"), default_all=True)
         total = model.search_count(domain)
         records = model.search(domain, offset=offset, limit=limit, order=order)
         return {
-            "records": records.read(payload.get("fields") or []),
+            "records": records.read(fields),
             "total": total,
             "limit": limit,
             "offset": offset,
@@ -567,23 +775,27 @@ class McpExecutor(models.AbstractModel):
 
     def _read(self, model, payload, info):
         ids = _record_ids(payload.get("ids"))
+        fields = self._safe_fields(model, payload.get("fields"), default_all=True)
         records = model.browse(ids).exists()
         info["res_id"] = ids[0] if ids else None
         return {
-            "records": records.read(payload.get("fields") or []),
+            "records": records.read(fields),
             "missing": [record_id for record_id in ids if record_id not in records.ids],
         }
 
     def _count(self, model, payload, info):
-        return {"count": model.search_count(self._domain(payload))}
+        domain = self._domain(payload)
+        self._check_domain(model, domain, check_blocked=bool(info.get("all_models")))
+        return {"count": model.search_count(domain)}
 
     def _create(self, model, payload, info):
         values = payload.get("values")
         if not isinstance(values, dict):
             raise McpError("invalid_request", "values must be an object of field values.", 400)
+        self._check_values(model, values, check_blocked=bool(info.get("all_models")))
+        fields = self._safe_fields(model, payload.get("fields"), default_all=False)
         record = model.create(values)
         info["res_id"] = record.id
-        fields = payload.get("fields") or []
         return {"id": record.id, "record": record.read(fields)[0] if fields else None}
 
     def _write(self, model, payload, info):
@@ -591,6 +803,7 @@ class McpExecutor(models.AbstractModel):
         values = payload.get("values")
         if not isinstance(values, dict):
             raise McpError("invalid_request", "values must be an object of field values.", 400)
+        self._check_values(model, values, check_blocked=bool(info.get("all_models")))
         records = model.browse(ids).exists()
         missing = [record_id for record_id in ids if record_id not in records.ids]
         if missing:

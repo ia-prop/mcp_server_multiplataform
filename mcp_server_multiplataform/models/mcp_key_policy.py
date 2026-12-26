@@ -28,6 +28,12 @@ class McpKeyPolicy(models.Model):
     name = fields.Char(related="apikey_id.name", store=True, readonly=True)
     user_id = fields.Many2one(related="apikey_id.user_id", store=True, readonly=True, index=True)
     scope_ids = fields.Many2many("mcp.scope", help="Scopes the key may enter.")
+    all_models = fields.Boolean(
+        string="Access to all models",
+        default=False,
+        copy=False,
+        help="Todos los modelos que el usuario ya puede ver en Odoo, según los scopes. Excluye credenciales y configuración.",
+    )
     permission_ids = fields.One2many(
         "mcp.permission", "policy_id", help="Key-specific permissions."
     )
@@ -47,27 +53,36 @@ class McpKeyPolicy(models.Model):
     def create(self, vals_list):
         policies = super().create(vals_list)
         for policy in policies:
-            policy._check_granted_scopes(self.env["mcp.scope"])
+            policy._check_granted_scopes(self.env["mcp.scope"], all_models_approved=False)
         return policies
 
     def write(self, values):
         before = {
-            policy: (policy._elevated_scopes(), policy.apikey_id, policy.active) for policy in self
+            policy: (
+                policy._elevated_scopes(),
+                policy.sudo().all_models,
+                policy.apikey_id,
+                policy.active,
+            )
+            for policy in self
         }
         res = super().write(values)
-        for policy, (scopes, apikey, active) in before.items():
+        for policy, (scopes, had_all_models, apikey, active) in before.items():
             # The approval belongs to one key while it is active: moving the policy to another
             # key or restoring an archived one needs a new approval.
             approved = policy.apikey_id == apikey and (active or not policy.active)
-            policy._check_granted_scopes(scopes if approved else self.env["mcp.scope"])
+            policy._check_granted_scopes(
+                scopes if approved else self.env["mcp.scope"],
+                all_models_approved=had_all_models if approved else False,
+            )
         return res
 
     def _elevated_scopes(self):
         """Return the scopes of the policy that only an MCP administrator may grant."""
         return self.sudo().scope_ids.filtered(lambda scope: scope.code != SELF_SERVICE_SCOPE)
 
-    def _check_granted_scopes(self, approved):
-        """Raise unless an administrator acts or every elevated scope is already ``approved``."""
+    def _check_granted_scopes(self, approved, all_models_approved=False):
+        """Raise unless an administrator acts or every elevated grant is already ``approved``."""
         if self.env.su or self.env.user.has_group("mcp_server_multiplataform.group_mcp_admin"):
             return
         denied = self._elevated_scopes() - approved
@@ -76,6 +91,11 @@ class McpKeyPolicy(models.Model):
                 "Only an MCP administrator can grant these scopes: "
                 f"{', '.join(denied.mapped('name'))}. Create the key with the Read scope and ask "
                 "an administrator to add them in MCP > Keys."
+            )
+        if self.sudo().all_models and not all_models_approved:
+            raise AccessError(
+                "Only an MCP administrator can grant access to all models. "
+                "Ask an administrator to enable it in MCP > Keys."
             )
 
     def has_scope(self, code):

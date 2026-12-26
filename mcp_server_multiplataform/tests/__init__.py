@@ -2,6 +2,7 @@
 from . import mcp_test_common
 from . import mcp_http_test_common
 from . import test_mcp_action
+from . import test_mcp_all_models
 from . import test_mcp_audit_log
 from . import test_mcp_controller
 from . import test_mcp_edi
