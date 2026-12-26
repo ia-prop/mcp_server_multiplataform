@@ -1,0 +1,126 @@
+name: Deploy Odoo Module
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'mcp_server_multiplataform/__manifest__.py'
+      - 'mcp_server_multiplataform/**/*.py'
+      - 'mcp_server_multiplataform/**/*.xml'
+      - 'mcp_server_multiplataform/**/*.csv'
+      - 'mcp_server_multiplataform/**/*.js'
+      - 'mcp_server_multiplataform/**/*.scss'
+      - 'mcp_server_multiplataform/**/*.po'
+      - 'mcp_server_multiplataform/**/*.json'
+      - 'mcp_server_multiplataform/static/**'
+      - 'mcp_server_multiplataform/data/**'
+      - '!.pi/**'
+      - '!.pi-lens/**'
+      - '!.pi-subagents/**'
+      - '!.atl/**'
+      - '!.kiro/**'
+      - '!.agents/**'
+      - '!.vscode/**'
+      - '!.codegraph/**'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+    permissions:
+      contents: "read"
+      id-token: "write"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Environment
+        id: env
+        run: |
+          if [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            echo "ENV=prod" >> $GITHUB_OUTPUT
+            echo "Environment set to PRODUCTION"
+          elif [[ "${{ github.ref }}" == "refs/heads/develop" ]]; then
+            echo "ENV=test" >> $GITHUB_OUTPUT
+            echo "Environment set to TEST"
+          fi
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: "projects/670649208826/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider"
+          service_account: "github-deploy-sa@odoo-ia-prop-com.iam.gserviceaccount.com"
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Deploy to all Odoo VMs
+        run: |
+          MODULE_NAME=$(basename "${{ github.repository }}")
+          ENVIRONMENT="${{ steps.env.outputs.ENV }}"
+
+          echo "🚀 Deploying $MODULE_NAME to $ENVIRONMENT across all VMs"
+
+          VMS=$(gcloud compute instances list \
+            --project=odoo-ia-prop-com \
+            --filter="status=RUNNING AND labels.domain:*" \
+            --format="value(name,zone)" \
+            --quiet)
+
+          if [ -z "$VMS" ]; then
+            echo "⚠️  No running Odoo VMs found."
+            exit 0
+          fi
+
+          echo "📋 Found VMs:"
+          echo "$VMS"
+          echo ""
+
+          gcloud compute config-ssh --project=odoo-ia-prop-com --quiet 2>/dev/null || true
+
+          FAILFILE=$(mktemp)
+          echo "0" > "$FAILFILE"
+
+          # IMPORTANT: iterate over fd 3, not stdin (`gcloud compute ssh` consumes fd 0).
+          while IFS=$'\t' read -r VM_NAME VM_ZONE <&3; do
+            if [ -z "$VM_NAME" ]; then continue; fi
+            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            echo "📦 Deploying to $VM_NAME ($VM_ZONE)..."
+
+            if gcloud compute ssh "vigbe@$VM_NAME" \
+              --project=odoo-ia-prop-com \
+              --zone="$VM_ZONE" \
+              --tunnel-through-iap \
+              --force-key-file-overwrite \
+              --no-user-output-enabled \
+              --ssh-flag="-o ConnectTimeout=60" \
+              --ssh-flag="-n" \
+              --command="cd ~/odoo_deploy_files && ./deploy_module.sh \"$MODULE_NAME\" \"$ENVIRONMENT\"" </dev/null; then
+              echo "✅ $VM_NAME: Deploy successful"
+            else
+              echo "❌ $VM_NAME: Deploy failed"
+              echo "1" > "$FAILFILE"
+            fi
+          done 3<<< "$(echo "$VMS")"
+
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+          FAILED=$(cat "$FAILFILE")
+          rm -f "$FAILFILE"
+
+          if [ "$FAILED" -eq 1 ]; then
+            echo "❌ One or more VMs failed. Check logs above."
+            exit 1
+          fi
+
+          echo "🎉 All VMs deployed successfully!"
