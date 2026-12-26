@@ -15,8 +15,8 @@ file; modules without it are still operable through automatic discovery.
 
 Works on Odoo 18, 19 and 20, Community and Enterprise.
     """,
-    "author": "Victor Bastías Escobar",
-    "website": "https://vicbas.com",
+    "author": "IA-Prop",
+    "website": "https://ia-prop.com",
     "category": "Tools",
     "version": "19.0.1.0.0",
     "depends": ["base"],
