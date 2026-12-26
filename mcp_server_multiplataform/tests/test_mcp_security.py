@@ -66,6 +66,47 @@ class TestMcpSecurity(McpTestCommon):
         with self.assertRaises(AccessError):
             policies.create({"apikey_id": self.apikey_of(self.user_b).id})
 
+    def test_only_an_administrator_grants_elevated_scopes(self):
+        self.generate_key(self.user_a, name="second key")
+        apikey = self.apikey_of(self.user_a, "second key")
+        policies = self.env["mcp.key.policy"].with_user(self.user_a)
+        for scope in (self.scope_write, self.scope_billing, self.scope_admin):
+            with self.subTest(scope=scope.code), self.assertRaises(AccessError):
+                with self.env.cr.savepoint():
+                    policies.create(
+                        {"apikey_id": apikey.id, "scope_ids": [Command.link(scope.id)]}
+                    )
+        own = policies.create(
+            {"apikey_id": apikey.id, "scope_ids": [Command.link(self.scope_read.id)]}
+        )
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            own.write({"scope_ids": [Command.link(self.scope_write.id)]})
+        own.with_user(self.mcp_admin).write({"scope_ids": [Command.link(self.scope_write.id)]})
+        self.assertEqual(own.scope_ids, self.scope_read | self.scope_write)
+        # the user keeps an approved scope and may give it up, never take it back
+        own.write({"scope_ids": [Command.unlink(self.scope_read.id)]})
+        own.write({"scope_ids": [Command.clear()]})
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            own.write({"scope_ids": [Command.link(self.scope_write.id)]})
+
+    def test_an_approval_is_not_reusable(self):
+        self.generate_key(self.user_a, name="second key")
+        apikey = self.apikey_of(self.user_a, "second key")
+        policy = self.env["mcp.key.policy"].create(
+            {
+                "apikey_id": self.apikey_of(self.user_a, "second key").id,
+                "scope_ids": [Command.set(self.scope_billing.ids)],
+            }
+        )
+        self.generate_key(self.user_a, name="third key")
+        own = policy.with_user(self.user_a)
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            own.write({"apikey_id": self.apikey_of(self.user_a, "third key").id})
+        self.assertEqual(policy.apikey_id, apikey)
+        policy.with_user(self.mcp_admin).active = False
+        with self.assertRaises(AccessError), self.env.cr.savepoint():
+            own.write({"active": True})
+
     def test_user_without_the_mcp_group_has_no_access(self):
         self.assertTrue(self.plain_user._is_internal())
         with self.assertRaises(AccessError):

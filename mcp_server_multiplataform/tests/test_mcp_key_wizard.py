@@ -36,7 +36,7 @@ class TestMcpKeyWizard(McpTestCommon):
 
     def test_wizard_creates_the_key_and_its_policy(self):
         before = self.key_count()
-        scopes = self.scope_read | self.scope_billing
+        scopes = self.scope_read
         wizard = self.wizards.create({"name": "My MCP key", "scope_ids": [Command.set(scopes.ids)]})
 
         action = wizard.action_create()
@@ -59,6 +59,14 @@ class TestMcpKeyWizard(McpTestCommon):
             (action["res_model"], action["res_id"], action["target"]),
             ("mcp.key.wizard", wizard.id, "new"),
         )
+
+    def test_wizard_grants_elevated_scopes_to_administrators_only(self):
+        values = {"name": "Elevated", "scope_ids": [Command.set(self.scope_billing.ids)]}
+        with self.assertRaises(AccessError):
+            self.wizards.create(values).action_create()
+        wizard = self.env["mcp.key.wizard"].with_user(self.mcp_admin).create(values)
+        wizard.action_create()
+        self.assertEqual(wizard.policy_id.scope_ids, self.scope_billing)
 
     def test_wizard_shows_the_same_key_when_called_again(self):
         wizard = self.wizards.create({"name": "My MCP key"})

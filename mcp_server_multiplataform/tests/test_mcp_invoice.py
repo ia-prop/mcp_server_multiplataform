@@ -252,6 +252,13 @@ class TestMcpInvoiceService(McpTestCommon):
         cached = idemp_model.get_result(key, user_id, op)
         self.assertEqual(cached, data)
 
+        # A key already used cannot be claimed again, another one can
+        with self.assertRaises(McpError) as ctx:
+            idemp_model.reserve(key, user_id, op)
+        self.assertEqual((ctx.exception.code, ctx.exception.status), ("idempotency_conflict", 409))
+        idemp_model.reserve("another-key", user_id, op)
+        self.assertIsNone(idemp_model.get_result("another-key", user_id, op))
+
         # Update existing
         data2 = {"id": 42, "state": "posted"}
         idemp_model.store_result(key, user_id, op, data2, model="account.move", res_id=42)
@@ -353,6 +360,7 @@ class TestMcpInvoiceHttp(McpHttpTestCommon):
                 "operation": "invoice_post",
                 "invoice_id": invoice_id,
                 "dry_run": False,
+                "confirmed": True,
             }
         )
         self.assertEqual(status, 200, body)
@@ -385,6 +393,7 @@ class TestMcpInvoiceHttp(McpHttpTestCommon):
                 "invoice_id": invoice_id,
                 "amount": 200.0,
                 "memo": "Payment via HTTP",
+                "confirmed": True,
             }
         )
         self.assertEqual(status, 200, body)
@@ -396,6 +405,7 @@ class TestMcpInvoiceHttp(McpHttpTestCommon):
                 "operation": "invoice_reverse",
                 "invoice_id": invoice_id,
                 "reason": "Test reverse",
+                "confirmed": True,
             }
         )
         self.assertEqual(status, 200, body)
@@ -423,6 +433,14 @@ class TestMcpInvoiceHttp(McpHttpTestCommon):
         second_id = body2["result"]["id"]
 
         self.assertEqual(created_id, second_id)
+
+        # A failed operation releases its key
+        failing = {**payload, "partner_id": 999_999_999, "idempotency_key": "idemp-http-tx-1000"}
+        for _attempt in range(2):
+            status, body = self.call(failing)
+            self.assertEqual((status, body["error"]["code"]), (404, "not_found"))
+        status, body = self.call({**failing, "partner_id": self.partner.id})
+        self.assertEqual(status, 200, body)
 
         # Verify only one move exists with that reference / id
         moves = self.env["account.move"].search([("id", "=", created_id)])

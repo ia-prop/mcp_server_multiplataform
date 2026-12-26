@@ -34,6 +34,15 @@ SENSITIVE_PARTS = (
 LIMIT_PARAMS = "mcp_server_multiplataform.%s_limit"
 DEFAULT_LIMITS = {"default": 25, "max": 100}
 
+CONFIRMED_OPERATIONS = {
+    "invoice_post",
+    "invoice_register_payment",
+    "invoice_reverse",
+    "invoice_send",
+    "invoice_edi_send",
+    "invoice_edi_cancel",
+}
+
 # Operation -> scope code required on the key policy; ``None`` means the scope of the action.
 OPERATION_SCOPES = {
     "capabilities": None,
@@ -369,6 +378,17 @@ class McpExecutor(models.AbstractModel):
             info["model"] = payload.get("module" if operation in MODULE_OPERATIONS else "model")
             scope_code = OPERATION_SCOPES[operation]
         self._check_scope(policy, scope_code)
+        
+        # Confirmation required check
+        if operation in CONFIRMED_OPERATIONS:
+            if not payload.get("confirmed") and not (operation == "invoice_post" and payload.get("dry_run")):
+                raise McpError(
+                    "confirmation_required", 
+                    f"The action {operation!r} requires the confirmation of the user.", 
+                    409,
+                    details={"operation": operation, "invoice_id": payload.get("invoice_id")}
+                )
+
         if operation == "capabilities":
             return self._capabilities(policy)
         if payload.get("idempotency_key"):
@@ -381,7 +401,10 @@ class McpExecutor(models.AbstractModel):
                 )
                 return cached
         # Every operation runs as the user of the key, never with the rights of the request.
-        env = self.env(user=policy.user_id.id, su=False)
+        # ``mcp_request`` lets a business module tell an AI request from a person's one.
+        env = self.env(
+            user=policy.user_id.id, su=False, context={**self.env.context, "mcp_request": True}
+        )
         if (
             operation in MODULE_OPERATIONS
             or operation in INVOICE_OPERATIONS
@@ -400,6 +423,11 @@ class McpExecutor(models.AbstractModel):
         try:
             # A savepoint keeps the cursor usable for the audit entry after a database error.
             with self.env.cr.savepoint():
+                if payload.get("idempotency_key") and not payload.get("dry_run"):
+                    # Released with the savepoint when the operation fails.
+                    self.env["mcp.idempotency.record"].reserve(
+                        payload["idempotency_key"], policy.user_id.id, operation
+                    )
                 if operation == "call_action":
                     result = self._call_action(target, action, payload, info)
                 elif operation in INVOICE_OPERATIONS:

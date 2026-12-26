@@ -274,7 +274,13 @@ class TestMcpEdiHttp(McpHttpTestCommon):
         # 3. Key with billing scope
         self.mcp_key_policy(self.user_http, [self.scope_billing])
         # invoice_edi_send passes scope check and returns 400 validation_error on draft
-        status, body = self.call({"operation": "invoice_edi_send", "invoice_id": self.invoice.id})
+        status, body = self.call(
+            {
+                "operation": "invoice_edi_send",
+                "invoice_id": self.invoice.id,
+                "confirmed": True,
+            }
+        )
         self.assertEqual(status, 400)
         self.assertEqual(body["error"]["code"], "validation_error")
 

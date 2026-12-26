@@ -2,10 +2,14 @@
 """MCP key policies: the scopes and permissions granted to one Odoo API key."""
 
 from odoo.addons.base.models.res_users import INDEX_SIZE, KEY_CRYPT_CONTEXT
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from odoo.tools import SQL
 
 from odoo import api, fields, models
+
+
+# The only scope a user may grant to an own key; the others are granted by an administrator.
+SELF_SERVICE_SCOPE = "read"
 
 
 class McpKeyPolicy(models.Model):
@@ -38,6 +42,41 @@ class McpKeyPolicy(models.Model):
         return [
             ("The API key already has an MCP policy.", [("apikey_id", "=", self.apikey_id.id)]),
         ]
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        policies = super().create(vals_list)
+        for policy in policies:
+            policy._check_granted_scopes(self.env["mcp.scope"])
+        return policies
+
+    def write(self, values):
+        before = {
+            policy: (policy._elevated_scopes(), policy.apikey_id, policy.active) for policy in self
+        }
+        res = super().write(values)
+        for policy, (scopes, apikey, active) in before.items():
+            # The approval belongs to one key while it is active: moving the policy to another
+            # key or restoring an archived one needs a new approval.
+            approved = policy.apikey_id == apikey and (active or not policy.active)
+            policy._check_granted_scopes(scopes if approved else self.env["mcp.scope"])
+        return res
+
+    def _elevated_scopes(self):
+        """Return the scopes of the policy that only an MCP administrator may grant."""
+        return self.sudo().scope_ids.filtered(lambda scope: scope.code != SELF_SERVICE_SCOPE)
+
+    def _check_granted_scopes(self, approved):
+        """Raise unless an administrator acts or every elevated scope is already ``approved``."""
+        if self.env.su or self.env.user.has_group("mcp_server_multiplataform.group_mcp_admin"):
+            return
+        denied = self._elevated_scopes() - approved
+        if denied:
+            raise AccessError(
+                "Only an MCP administrator can grant these scopes: "
+                f"{', '.join(denied.mapped('name'))}. Create the key with the Read scope and ask "
+                "an administrator to add them in MCP > Keys."
+            )
 
     def has_scope(self, code):
         """Return whether the policy grants the scope ``code``; nothing without a policy."""
